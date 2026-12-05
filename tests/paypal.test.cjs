@@ -198,10 +198,10 @@ test("failed completion retries without a second approval, and duplicate callbac
   const first = approve({ orderID: "paypal_order" })
   await approve({ orderID: "paypal_order" })
   assert.equal(state.calls.length, 1)
-  release({ id: "cart_checkout" })
+  release({ error: "Order could not be completed. Reference: cart_checkout" })
   await first
   state.render()
-  assert.match(state.error, /could not be completed/)
+  assert.match(state.error, /could not be completed.*cart_checkout/)
   assert.equal(state.buttons, null)
   assert.equal(state.retry.children, "Complete order")
   const retry = state.retry.onClick()

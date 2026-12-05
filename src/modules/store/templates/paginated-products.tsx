@@ -22,7 +22,7 @@ export default async function PaginatedProducts({
   sortBy,
   page,
   collectionId,
-  categoryId,
+  categoryIds,
   productsIds,
   countryCode,
   view = "default",
@@ -32,7 +32,7 @@ export default async function PaginatedProducts({
   sortBy?: SortOptions
   page: number
   collectionId?: string
-  categoryId?: string
+  categoryIds?: string[]
   productsIds?: string[]
   countryCode: string
   view?: "default" | "catalog"
@@ -51,8 +51,8 @@ export default async function PaginatedProducts({
     queryParams["collection_id"] = [collectionId]
   }
 
-  if (categoryId) {
-    queryParams["category_id"] = [categoryId]
+  if (categoryIds?.length) {
+    queryParams.category_id = categoryIds
   }
 
   if (productsIds) {

@@ -1,3 +1,6 @@
+import { getCatalogCategories } from "@lib/data/categories"
+import { getCategoryPath } from "@lib/util/catalog-categories"
+import { readProductSpecifications } from "@lib/util/product-specifications"
 import { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { listProducts } from "@lib/data/products"
@@ -100,9 +103,23 @@ export default async function ProductPage(props: Props) {
     notFound()
   }
 
+  const specifications = readProductSpecifications(pricedProduct.metadata)
+  const classification = specifications?.classification
+  const categories = classification
+    ? await getCatalogCategories().catch(() => [])
+    : []
+  const categoryPath = getCategoryPath(
+    categories,
+    classification?.subcategoryId
+  )
+  if (!categoryPath.length)
+    categoryPath.push(...getCategoryPath(categories, classification?.mainId))
+
   return (
     <ProductTemplate
       product={pricedProduct}
+      specifications={specifications}
+      categoryPath={categoryPath}
       region={region}
       countryCode={params.countryCode}
       images={pricedProduct.images ?? []}

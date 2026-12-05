@@ -17,6 +17,7 @@ import { HttpTypes } from "@medusajs/types"
 import { useState } from "react"
 import { useParams, usePathname } from "next/navigation"
 
+import { CatalogCategory, categoryHref } from "@lib/util/catalog-categories"
 import { Locale } from "@lib/data/locales"
 import LocalizedClientLink from "@modules/common/components/localized-client-link"
 import CountrySelect from "../country-select"
@@ -35,12 +36,14 @@ type SideMenuProps = {
   regions: HttpTypes.StoreRegion[] | null
   locales: Locale[] | null
   currentLocale: string | null
+  categories: (CatalogCategory & { children: CatalogCategory[] })[]
 }
 
 export default function SideMenu({
   regions,
   locales,
   currentLocale,
+  categories,
 }: SideMenuProps) {
   const [isOpen, setIsOpen] = useState(false)
   const { countryCode } = useParams<{ countryCode: string }>()
@@ -132,6 +135,71 @@ export default function SideMenu({
                     )
                   })}
                 </nav>
+
+                {categories.length > 0 && (
+                  <nav
+                    aria-label="Product categories"
+                    className="mt-6 border-t border-[#e1e7ee] pt-5"
+                  >
+                    <h3 className="mb-2 text-sm font-semibold">
+                      Product categories
+                    </h3>
+                    <ul className="divide-y divide-[#e1e7ee]">
+                      {categories.map((category) => (
+                        <li key={category.id} className="py-1">
+                          {category.children.length ? (
+                            <details
+                              open={
+                                category.children.some(
+                                  (child) =>
+                                    pathname ===
+                                    `/${countryCode}${categoryHref(child)}`
+                                ) || undefined
+                              }
+                            >
+                              <summary className="cursor-pointer rounded px-2 py-2.5 text-sm font-semibold focus-visible:outline focus-visible:outline-2">
+                                {category.name}
+                              </summary>
+                              <ul className="border-l border-[#e1e7ee] pl-3">
+                                {[category, ...category.children].map(
+                                  (child) => (
+                                    <li key={child.id}>
+                                      <LocalizedClientLink
+                                        href={categoryHref(child)}
+                                        onClick={close}
+                                        aria-current={
+                                          pathname ===
+                                          `/${countryCode}${categoryHref(
+                                            child
+                                          )}`
+                                            ? "page"
+                                            : undefined
+                                        }
+                                        className="block rounded px-2 py-2 text-sm hover:bg-[#edf1f6] focus-visible:outline focus-visible:outline-2"
+                                      >
+                                        {child.id === category.id
+                                          ? `All ${category.name}`
+                                          : child.name}
+                                      </LocalizedClientLink>
+                                    </li>
+                                  )
+                                )}
+                              </ul>
+                            </details>
+                          ) : (
+                            <LocalizedClientLink
+                              href={categoryHref(category)}
+                              onClick={close}
+                              className="block rounded px-2 py-2.5 text-sm font-semibold hover:bg-[#edf1f6] focus-visible:outline focus-visible:outline-2"
+                            >
+                              {category.name}
+                            </LocalizedClientLink>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </nav>
+                )}
 
                 <div className="mt-6 grid grid-cols-2 gap-3 border-t border-[#e1e7ee] pt-6">
                   {[

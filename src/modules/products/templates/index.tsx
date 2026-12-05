@@ -8,6 +8,8 @@ import RelatedProducts from "@modules/products/components/related-products"
 import ProductInfo from "@modules/products/templates/product-info"
 import SkeletonRelatedProducts from "@modules/skeletons/templates/skeleton-related-products"
 import LocalizedClientLink from "@modules/common/components/localized-client-link"
+import { CatalogCategory, categoryHref } from "@lib/util/catalog-categories"
+import { ProductSpecifications } from "@lib/util/product-specifications"
 import { notFound } from "next/navigation"
 import { HttpTypes } from "@medusajs/types"
 
@@ -16,6 +18,8 @@ type ProductTemplateProps = {
   region: HttpTypes.StoreRegion
   countryCode: string
   images: HttpTypes.StoreProductImage[]
+  categoryPath: CatalogCategory[]
+  specifications?: ProductSpecifications
 }
 
 const ProductTemplate: React.FC<ProductTemplateProps> = ({
@@ -23,6 +27,8 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
   region,
   countryCode,
   images,
+  categoryPath,
+  specifications,
 }) => {
   if (!product || !product.id) {
     return notFound()
@@ -34,7 +40,10 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
         className="content-container py-8 small:py-12"
         data-testid="product-container"
       >
-        <nav className="mb-8 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-bold uppercase tracking-[0.24em] text-[#5b4040]">
+        <nav
+          aria-label="Breadcrumb"
+          className="mb-8 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-bold uppercase tracking-[0.24em] text-[#5b4040]"
+        >
           <LocalizedClientLink
             href="/store"
             className="transition-colors hover:text-[#9e0027]"
@@ -42,7 +51,19 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
             Products
           </LocalizedClientLink>
           <span>/</span>
-          {product.collection?.handle ? (
+          {categoryPath.length ? (
+            categoryPath.map((category) => (
+              <React.Fragment key={category.id}>
+                <LocalizedClientLink
+                  href={categoryHref(category)}
+                  className="transition-colors hover:text-[#9e0027]"
+                >
+                  {category.name}
+                </LocalizedClientLink>
+                <span aria-hidden="true">/</span>
+              </React.Fragment>
+            ))
+          ) : product.collection?.handle ? (
             <LocalizedClientLink
               href={`/collections/${product.collection.handle}`}
               className="transition-colors hover:text-[#9e0027]"
@@ -52,8 +73,10 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
           ) : (
             <span>Catalog</span>
           )}
-          <span>/</span>
-          <span className="text-[#9e0027]">{product.title}</span>
+          {!categoryPath.length && <span aria-hidden="true">/</span>}
+          <span aria-current="page" className="text-[#9e0027]">
+            {product.title}
+          </span>
         </nav>
 
         <section className="grid grid-cols-1 gap-8 small:grid-cols-12 small:gap-12">
@@ -63,6 +86,8 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
               variants={product.variants?.map(({ id, images }) => ({
                 id,
                 images,
+                categoryPath,
+                specifications,
               }))}
               productTitle={product.title}
             />
@@ -82,7 +107,13 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
         </section>
 
         <div className="mt-12 small:mt-16">
-          <ProductTabs product={product} />
+          <ProductTabs
+            product={product}
+            specifications={specifications}
+            classificationLabel={categoryPath
+              .map(({ name }) => name)
+              .join(" / ")}
+          />
         </div>
       </div>
 

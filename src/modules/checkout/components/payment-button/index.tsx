@@ -78,6 +78,9 @@ const StripePaymentButton = ({
 
   const onPaymentCompleted = async () => {
     await placeOrder()
+      .then((result) => {
+        if (result) setErrorMessage(result.error)
+      })
       .catch((err) => {
         setErrorMessage(err.message)
       })
@@ -177,6 +180,9 @@ const ManualTestPaymentButton = ({ notReady }: { notReady: boolean }) => {
 
   const onPaymentCompleted = async () => {
     await placeOrder()
+      .then((result) => {
+        if (result) setErrorMessage(result.error)
+      })
       .catch((err) => {
         setErrorMessage(err.message)
       })

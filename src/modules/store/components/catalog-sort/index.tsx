@@ -43,7 +43,7 @@ export default function CatalogSort({ sortBy }: { sortBy: SortOptions }) {
       <select
         value={sortBy}
         onChange={handleSortChange}
-        className="border-none bg-transparent pr-8 text-xs font-bold uppercase tracking-[0.14em] text-[#2a3442] outline-none"
+        className="min-w-0 border-none bg-transparent pr-8 text-xs font-bold uppercase tracking-[0.14em] text-[#2a3442] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1b3f73]"
         aria-label="Sort catalog products"
       >
         {sortOptions.map((option) => (

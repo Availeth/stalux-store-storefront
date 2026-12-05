@@ -1,19 +1,14 @@
+import {
+  formatSpecification,
+  legacySpecifications,
+  ProductSpecifications,
+} from "@lib/util/product-specifications"
 import { HttpTypes } from "@medusajs/types"
 
 type ProductTabsProps = {
   product: HttpTypes.StoreProduct
-}
-
-type SpecEntry = {
-  label: string
-  value: string
-}
-
-const formatMetadataKey = (key: string) => {
-  return key
-    .split("_")
-    .join(" ")
-    .replace(/\b\w/g, (character) => character.toUpperCase())
+  specifications?: ProductSpecifications
+  classificationLabel?: string
 }
 
 const stringOrNull = (value: unknown) => {
@@ -54,78 +49,36 @@ const getFileNameFromUrl = (url: string) => {
   }
 }
 
-const getTechnicalSpecifications = (product: HttpTypes.StoreProduct) => {
+const getProductDetails = (product: HttpTypes.StoreProduct) => {
+  const { length, width, height } = product
   const dimensions =
-    product.length && product.width && product.height
-      ? `${product.length}L x ${product.width}W x ${product.height}H`
-      : null
+    length != null && width != null && height != null
+      ? `${length}L × ${width}W × ${height}H`
+      : undefined
 
-  const sku = product.variants?.find((variant) => variant.sku)?.sku
-  const metadata = (product.metadata ?? {}) as Record<string, unknown>
-
-  const baseSpecs: SpecEntry[] = [
+  return [
+    { label: "Material", value: product.material?.trim() },
     {
-      label: "Material",
-      value: product.material ?? "-",
+      label: "Country of origin",
+      value: product.origin_country?.toUpperCase(),
     },
-    {
-      label: "Country Of Origin",
-      value: product.origin_country
-        ? product.origin_country.toUpperCase()
-        : "Not specified",
-    },
-    {
-      label: "Product Type",
-      value: product.type?.value ?? "Not specified",
-    },
+    { label: "Product type", value: product.type?.value },
     {
       label: "Weight",
-      value: product.weight ? `${product.weight} g` : "Not specified",
+      value: product.weight == null ? undefined : `${product.weight} g`,
     },
-    {
-      label: "Dimensions",
-      value: dimensions ?? "Not specified",
-    },
+    { label: "Dimensions", value: dimensions },
     {
       label: "Variants",
-      value: String(product.variants?.length ?? 0),
+      value: product.variants?.length
+        ? String(product.variants.length)
+        : undefined,
     },
     {
-      label: "Primary SKU",
-      value: sku ?? "Not specified",
+      label: "Primary variant SKU",
+      value: product.variants?.find((variant) => variant.sku)?.sku,
     },
-  ]
-
-  const metadataSpecs = Object.entries(metadata)
-    .filter(([key]) => {
-      return ![
-        "cad_url",
-        "cad_file",
-        "step_url",
-        "step_file",
-        "schematic_url",
-        "drawing_url",
-        "manual_url",
-        "datasheet_url",
-        "compliance_url",
-        "certificate_url",
-      ].includes(key)
-    })
-    .map(([key, value]) => {
-      const parsedValue = stringOrNull(value)
-
-      if (!parsedValue) {
-        return null
-      }
-
-      return {
-        label: formatMetadataKey(key),
-        value: parsedValue,
-      }
-    })
-    .filter((entry): entry is SpecEntry => Boolean(entry))
-
-  return [...baseSpecs, ...metadataSpecs].slice(0, 8)
+  ].flatMap(({ label, value }) => (value ? [{ label, value }] : []))
 }
 
 const getDownloads = (product: HttpTypes.StoreProduct) => {
@@ -191,41 +144,101 @@ const shippingHighlights = [
   },
 ]
 
-const ProductTabs = ({ product }: ProductTabsProps) => {
-  const technicalSpecifications = getTechnicalSpecifications(product)
+const ProductTabs = ({
+  product,
+  specifications,
+  classificationLabel,
+}: ProductTabsProps) => {
+  type Row = { label: string; value: string | string[] }
+  const sections: { label: string; rows: Row[] }[] =
+    specifications?.sections.map(({ label, fields }, index) => ({
+      label,
+      rows: [
+        ...(index === 0 && classificationLabel
+          ? [
+              {
+                label: "Product category / subcategory",
+                value: classificationLabel,
+              },
+            ]
+          : []),
+        ...fields.flatMap(({ label, value, unit }) =>
+          value === undefined
+            ? []
+            : [
+                {
+                  label,
+                  value: Array.isArray(value)
+                    ? value.map((item) => formatSpecification(item, unit))
+                    : formatSpecification(value, unit),
+                },
+              ]
+        ),
+      ],
+    })) ?? []
+  const details = [
+    ...getProductDetails(product),
+    ...legacySpecifications(product.metadata, specifications),
+  ]
+  if (!sections.length || details.length)
+    sections.push({ label: "Product details", rows: details })
   const downloads = getDownloads(product)
 
   return (
     <div className="space-y-6">
       <section className="grid grid-cols-1 gap-6 small:grid-cols-12">
         <div className="small:col-span-8 rounded-2xl border border-[#e3bebd]/30 bg-[#f3f3f6] p-6 small:p-8">
-          <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-[#e3bebd]/30 pb-4">
-            <h2 className="text-2xl font-black uppercase tracking-tight text-[#1a1c1e] small:text-3xl">
-              Technical Specifications
-            </h2>
-            <span className="text-[10px] font-black uppercase tracking-[0.22em] text-[#5b4040]">
-              Product Data
-            </span>
-          </div>
+          <h2 className="mb-6 border-b border-[#e3bebd]/30 pb-4 text-2xl font-black uppercase tracking-tight text-[#1a1c1e] small:text-3xl">
+            Specifications
+          </h2>
 
-          <div className="grid grid-cols-1 gap-x-8 gap-y-3 xsmall:grid-cols-2">
-            {technicalSpecifications.map((specification) => (
-              <div
-                key={specification.label}
-                className="flex items-center justify-between gap-3 border-b border-[#e3bebd]/25 py-2"
+          <div className="space-y-7">
+            {sections.map(({ label, rows }, index) => (
+              <section
+                key={`${label}-${index}`}
+                aria-labelledby={`specification-section-${index}`}
               >
-                <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#5b4040]">
-                  {specification.label}
-                </span>
-                <span className="text-sm font-semibold text-[#1a1c1e]">
-                  {specification.value}
-                </span>
-              </div>
+                <h3
+                  id={`specification-section-${index}`}
+                  className="break-words border-b border-[#e3bebd]/50 pb-2 text-base font-bold text-[#1a1c1e]"
+                >
+                  {label}
+                </h3>
+                {rows.length ? (
+                  <dl className="divide-y divide-[#e3bebd]/25">
+                    {rows.map(({ label, value }, row) => (
+                      <div
+                        key={`${label}-${row}`}
+                        className="grid min-w-0 grid-cols-1 gap-1 py-2.5 xsmall:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xsmall:gap-4"
+                      >
+                        <dt className="min-w-0 [overflow-wrap:anywhere] text-xs font-semibold text-[#5b4040]">
+                          {label}
+                        </dt>
+                        <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-sm text-[#1a1c1e]">
+                          {Array.isArray(value) ? (
+                            <ul className="list-inside list-disc">
+                              {value.map((item, index) => (
+                                <li key={`${item}-${index}`}>{item}</li>
+                              ))}
+                            </ul>
+                          ) : (
+                            value
+                          )}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : (
+                  <p className="py-3 text-sm text-[#5b4040]">
+                    Specification information unavailable.
+                  </p>
+                )}
+              </section>
             ))}
           </div>
         </div>
 
-        <div className="small:col-span-4 rounded-2xl bg-[#1a1c1e] p-6 text-white small:p-8">
+        <div className="min-w-0 self-start small:col-span-4 rounded-2xl bg-[#1a1c1e] p-6 text-white small:p-8">
           <h3 className="text-xl font-black uppercase tracking-tight">
             Downloads & CAD
           </h3>
@@ -256,13 +269,13 @@ const ProductTabs = ({ product }: ProductTabsProps) => {
                     href={download.value}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex items-center justify-between bg-white/10 p-4 transition-colors hover:bg-[#c41e3a]"
+                    className="flex items-center justify-between gap-3 bg-white/10 p-4 transition-colors hover:bg-[#c41e3a]"
                   >
                     <div>
                       <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/70">
                         {download.label}
                       </p>
-                      <p className="text-sm font-semibold">
+                      <p className="break-all text-sm font-semibold">
                         {download.fileName ?? "Download File"}
                       </p>
                     </div>

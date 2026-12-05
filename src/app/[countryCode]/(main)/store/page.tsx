@@ -1,8 +1,7 @@
 import { Metadata } from "next"
 
-import { SortOptions } from "@modules/store/components/refinement-list/sort-products"
+import { CatalogSearchParams } from "@lib/util/catalog-filters"
 import StoreTemplate from "@modules/store/templates"
-import { parseCatalogFilters } from "@lib/util/catalog-filters"
 
 export const metadata: Metadata = {
   title: "Store",
@@ -10,15 +9,7 @@ export const metadata: Metadata = {
 }
 
 type Params = {
-  searchParams: Promise<{
-    sortBy?: SortOptions
-    page?: string
-    q?: string | string[]
-    category?: string | string[]
-    voltage?: string | string[]
-    ip?: string | string[]
-    in_stock?: string | string[]
-  }>
+  searchParams: Promise<CatalogSearchParams>
   params: Promise<{
     countryCode: string
   }>
@@ -27,16 +18,10 @@ type Params = {
 export default async function StorePage(props: Params) {
   const params = await props.params
   const searchParams = await props.searchParams
-  const { sortBy, page, q } = searchParams
-  const query = (Array.isArray(q) ? q[0] : q)?.trim() || undefined
-
   return (
     <StoreTemplate
-      sortBy={sortBy}
-      page={page}
       countryCode={params.countryCode}
-      query={query}
-      filters={parseCatalogFilters(searchParams)}
+      searchParams={searchParams}
     />
   )
 }

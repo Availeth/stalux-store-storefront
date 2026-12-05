@@ -1,22 +1,19 @@
 import { Metadata } from "next"
 import { notFound } from "next/navigation"
 
-import { getCategoryByHandle, listCategories } from "@lib/data/categories"
+import { getCategoryByHandle, getCatalogCategories } from "@lib/data/categories"
 import { listRegions } from "@lib/data/regions"
+import { CatalogSearchParams } from "@lib/util/catalog-filters"
 import { StoreRegion } from "@medusajs/types"
-import CategoryTemplate from "@modules/categories/templates"
-import { SortOptions } from "@modules/store/components/refinement-list/sort-products"
+import StoreTemplate from "@modules/store/templates"
 
 type Props = {
   params: Promise<{ category: string[]; countryCode: string }>
-  searchParams: Promise<{
-    sortBy?: SortOptions
-    page?: string
-  }>
+  searchParams: Promise<CatalogSearchParams>
 }
 
 export async function generateStaticParams() {
-  const product_categories = await listCategories()
+  const product_categories = await getCatalogCategories()
 
   if (!product_categories) {
     return []
@@ -44,41 +41,31 @@ export async function generateStaticParams() {
 
 export async function generateMetadata(props: Props): Promise<Metadata> {
   const params = await props.params
-  try {
-    const productCategory = await getCategoryByHandle(params.category)
+  const category = await getCategoryByHandle(params.category.join("/"))
+  if (!category) notFound()
 
-    const title = productCategory.name + " | Medusa Store"
-
-    const description = productCategory.description ?? `${title} category.`
-
-    return {
-      title: `${title} | Medusa Store`,
-      description,
-      alternates: {
-        canonical: `${params.category.join("/")}`,
-      },
-    }
-  } catch (error) {
-    notFound()
+  return {
+    title: `${category.name} | Stalux Automation`,
+    description: category.description || `Browse ${category.name} products.`,
+    alternates: {
+      canonical: `/${params.countryCode}/categories/${category.handle}`,
+    },
   }
 }
 
 export default async function CategoryPage(props: Props) {
   const searchParams = await props.searchParams
   const params = await props.params
-  const { sortBy, page } = searchParams
-
-  const productCategory = await getCategoryByHandle(params.category)
+  const productCategory = await getCategoryByHandle(params.category.join("/"))
 
   if (!productCategory) {
     notFound()
   }
 
   return (
-    <CategoryTemplate
+    <StoreTemplate
       category={productCategory}
-      sortBy={sortBy}
-      page={page}
+      searchParams={searchParams}
       countryCode={params.countryCode}
     />
   )

@@ -85,9 +85,9 @@ const PayPalApprovalButton = ({
     setError(null)
     try {
       // Medusa verifies the approval and authorizes the payment before completing.
-      const remainingCart = await placeOrder(cart.id)
-      if (remainingCart) {
-        throw new Error("Your order could not be completed. Please try again.")
+      const result = await placeOrder(cart.id)
+      if (result) {
+        setError(result.error)
       }
     } catch (err) {
       setError(

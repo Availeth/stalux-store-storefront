@@ -10,6 +10,8 @@ import {
 import Image from "next/image"
 import { Suspense } from "react"
 
+import { getCatalogCategories } from "@lib/data/categories"
+import { getCategoryTree } from "@lib/util/catalog-categories"
 import { listRegions } from "@lib/data/regions"
 import { listLocales } from "@lib/data/locales"
 import { getLocale } from "@lib/data/locale-actions"
@@ -43,10 +45,11 @@ const headerHighlights = [
 ]
 
 export default async function Nav() {
-  const [regions, locales, currentLocale] = await Promise.all([
+  const [regions, locales, currentLocale, categories] = await Promise.all([
     listRegions().then((regions: StoreRegion[]) => regions),
     listLocales(),
     getLocale(),
+    getCatalogCategories().catch(() => []),
   ])
 
   return (
@@ -87,6 +90,16 @@ export default async function Nav() {
                   regions={regions}
                   locales={locales}
                   currentLocale={currentLocale}
+                  categories={getCategoryTree(
+                    categories.map(
+                      ({ id, name, handle, parent_category_id }) => ({
+                        id,
+                        name,
+                        handle,
+                        parent_category_id,
+                      })
+                    )
+                  )}
                 />
               </div>
               <LocalizedClientLink

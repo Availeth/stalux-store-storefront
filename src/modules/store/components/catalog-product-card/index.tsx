@@ -6,30 +6,20 @@ import PlaceholderImage from "@modules/common/icons/placeholder-image"
 import { getProductPrice } from "@lib/util/get-product-price"
 import { isProductInStock } from "@lib/util/catalog-filters"
 
-const formatMetadataKey = (key: string) => {
-  return key
-    .split("_")
-    .join(" ")
-    .replace(/\b\w/g, (char) => char.toUpperCase())
-}
-
-const getMetadataSpecifications = (product: HttpTypes.StoreProduct) => {
-  const metadata = product.metadata ?? {}
-
-  return Object.entries(metadata)
-    .filter(([, value]) => {
-      return (
-        typeof value === "string" ||
-        typeof value === "number" ||
-        typeof value === "boolean"
-      )
-    })
-    .slice(0, 2)
-    .map(([key, value]) => `${formatMetadataKey(key)}: ${String(value)}`)
-}
+import {
+  getSpecificationSummary,
+  legacySpecifications,
+  readProductSpecifications,
+} from "@lib/util/product-specifications"
 
 const getSpecificationLines = (product: HttpTypes.StoreProduct) => {
-  const specs = getMetadataSpecifications(product)
+  const snapshot = readProductSpecifications(product.metadata)
+  const summary = getSpecificationSummary(snapshot)
+  if (summary.length) return summary
+
+  const specs = legacySpecifications(product.metadata, snapshot)
+    .slice(0, 2)
+    .map(({ label, value }) => `${label}: ${value}`)
 
   if (specs.length < 2) {
     const variantTitle = product.variants?.[0]?.title
@@ -152,14 +142,14 @@ export default function CatalogProductCard({
             {specificationLines.map((line, index) => (
               <p
                 key={`${line}-${index}`}
-                className="text-xs font-medium text-[#4c5a71]"
+                className="break-words text-xs font-medium text-[#4c5a71]"
               >
                 {line}
               </p>
             ))}
           </div>
 
-          <div className="flex items-end justify-between gap-3">
+          <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-col">
               {cheapestPrice?.price_type === "sale" && (
                 <span className="text-xs text-[#8d98ab] line-through">

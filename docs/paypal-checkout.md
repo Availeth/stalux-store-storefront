@@ -30,3 +30,25 @@ Sandbox verification:
    expected payment status. Also test a declined payment and a completion failure.
 
 Reference: https://docs.medusajs.com/resources/integrations/guides/paypal
+
+## Completion failures
+
+PayPal approval and Medusa order completion are separate steps. A checkout error
+does not establish whether funds were captured. Check the PayPal transaction and
+Medusa order/payment status before submitting another payment.
+
+The completion action returns a customer-safe message with the cart reference.
+In Vercel Runtime Logs, search for that reference and either `Checkout completion
+request failed` (HTTP/transport failure) or `Checkout completion rejected`
+(Medusa returned a cart with an error). Match it with the Medusa logs in Render.
+Provider details remain in server logs rather than browser error messages.
+
+HTTP 409 completion conflicts are retried up to two times after one and two
+seconds. Each attempt completes the same cart using its existing payment session;
+it does not initialize another PayPal order. Other HTTP errors and Medusa cart
+error responses are not automatically retried. Persistent conflicts still need
+investigation in the backend logs.
+
+Run `node --test tests/order-completion.test.cjs tests/paypal.test.cjs` for mocked
+completion and approval coverage. These tests do not move funds or establish the
+status of any live transaction.

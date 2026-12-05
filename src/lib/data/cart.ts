@@ -406,40 +406,77 @@ export async function setAddresses(currentState: unknown, formData: FormData) {
 /**
  * Places an order for a cart. If no cart ID is provided, it will use the cart ID from the cookies.
  * @param cartId - optional - The ID of the cart to place an order for.
- * @returns The cart object if the order was successful, or null if not.
+ * Redirects on success; returns a serializable error on failure so production
+ * Server Actions do not replace the checkout message with a redacted exception.
  */
 export async function placeOrder(cartId?: string) {
   const id = cartId || (await getCartId())
 
   if (!id) {
-    throw new Error("No existing cart found when placing an order")
+    return { error: "Your cart session has expired. Please refresh checkout." }
   }
 
   const headers = {
     ...(await getAuthHeaders()),
   }
 
-  const cartRes = await sdk.store.cart
-    .complete(id, {}, headers)
-    .then(async (cartRes) => {
-      const cartCacheTag = await getCacheTag("carts")
-      revalidateTag(cartCacheTag)
-      return cartRes
+  const failure = {
+    error: `We couldn't confirm your order. If your payment account shows a charge or pending payment, contact us before trying again. Reference: ${id}`,
+  }
+  let cartRes: HttpTypes.StoreCompleteCartResponse
+  try {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        cartRes = await sdk.store.cart.complete(id, {}, headers)
+        break
+      } catch (error) {
+        // Medusa can report a conflict while another completion is in progress.
+        // Retry only that status, always using the same cart/payment session.
+        // Completion returns the existing order if that cart already completed.
+        if ((error as { status?: number })?.status !== 409 || attempt >= 3) {
+          throw error
+        }
+        await new Promise((resolve) => setTimeout(resolve, attempt * 1000))
+      }
+    }
+  } catch (error) {
+    // Keep diagnostics on the server, without logging payment data or headers.
+    const details = error as { message?: string; status?: number }
+    console.error("Checkout completion request failed", {
+      cartId: id,
+      message: details?.message,
+      status: details?.status,
     })
-    .catch(medusaError)
+    return failure
+  }
+
+  if (cartRes.type === "cart") {
+    console.error("Checkout completion rejected", {
+      cartId: id,
+      ...cartRes.error,
+    })
+    return failure
+  }
 
   if (cartRes?.type === "order") {
     const countryCode =
       cartRes.order.shipping_address?.country_code?.toLowerCase()
 
-    const orderCacheTag = await getCacheTag("orders")
-    revalidateTag(orderCacheTag)
-
-    removeCartId()
+    // An order already exists: a cleanup failure must not invite another payment.
+    try {
+      for (const tag of ["carts", "orders"]) {
+        const cacheTag = await getCacheTag(tag)
+        if (cacheTag) revalidateTag(cacheTag)
+      }
+      await removeCartId()
+    } catch {
+      console.error("Checkout cleanup failed after order creation", {
+        cartId: id,
+        orderId: cartRes.order.id,
+      })
+    }
     redirect(`/${countryCode}/order/${cartRes?.order.id}/confirmed`)
   }
-
-  return cartRes.cart
 }
 
 /**
