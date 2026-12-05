@@ -99,6 +99,8 @@ export default async function PaginatedProducts({
         <p className="mt-3 break-words text-sm text-[#5b6474]">
           {count > 0
             ? "There are no products on this page. Return to the catalog to browse available products."
+            : collectionId
+            ? "This collection has no products yet."
             : "No products match your current search or filters. Try another category or browse the full catalog."}
         </p>
         <LocalizedClientLink
@@ -134,7 +136,10 @@ export default async function PaginatedProducts({
           return (
             <li key={p.id}>
               {isCatalogView ? (
-                <CatalogProductCard product={p} />
+                <CatalogProductCard
+                  product={p}
+                  collectionCountryCode={collectionId ? countryCode : undefined}
+                />
               ) : (
                 <ProductPreview product={p} region={region} />
               )}

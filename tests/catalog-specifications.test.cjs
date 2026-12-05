@@ -92,7 +92,7 @@ const metadata = {
   },
 }
 
-test("complete sections render typed values and preserve separate downloads", () => {
+test("complete sections render typed values without the downloads card", () => {
   const snapshot = specifications.readProductSpecifications(metadata)
   const html = renderToStaticMarkup(
     ProductTabs({
@@ -110,7 +110,6 @@ test("complete sections render typed values and preserve separate downloads", ()
     "0 mm",
     "No",
     "Robotics / Robots",
-    "wiring.pdf",
     ...Array.from({ length: 20 }, (_, i) => `Measurement ${i}`),
   ]) {
     assert.ok(html.includes(value.replace("−", "-")), value)
@@ -121,6 +120,8 @@ test("complete sections render typed values and preserve separate downloads", ()
     "internal token",
     "private_document",
     "framework_setting",
+    "Downloads &amp; CAD",
+    "wiring.pdf",
   ]) {
     assert.ok(!html.includes(value), value)
   }

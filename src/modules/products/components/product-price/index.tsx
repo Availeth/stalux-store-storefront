@@ -22,7 +22,7 @@ export default function ProductPrice({
   }
 
   return (
-    <div className="mt-6 flex flex-col gap-y-1 border-t border-[#e3bebd]/30 pt-5 text-[#1a1c1e]">
+    <div className="mt-6 flex flex-col gap-y-1 border-t border-[#e3bebd]/30 pt-5 text-[#1a1c1e] first:mt-0 first:border-t-0 first:pt-0">
       <span className="text-[10px] font-black uppercase tracking-[0.22em] text-[#5b4040]">
         Unit Price
       </span>

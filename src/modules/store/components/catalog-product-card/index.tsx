@@ -1,8 +1,6 @@
 import { HttpTypes } from "@medusajs/types"
-import Image from "next/image"
 
 import LocalizedClientLink from "@modules/common/components/localized-client-link"
-import PlaceholderImage from "@modules/common/icons/placeholder-image"
 import { getProductPrice } from "@lib/util/get-product-price"
 import { isProductInStock } from "@lib/util/catalog-filters"
 
@@ -11,6 +9,8 @@ import {
   legacySpecifications,
   readProductSpecifications,
 } from "@lib/util/product-specifications"
+import CollectionCartButton from "./collection-cart-button"
+import ProductImage from "./product-image"
 
 const getSpecificationLines = (product: HttpTypes.StoreProduct) => {
   const snapshot = readProductSpecifications(product.metadata)
@@ -78,63 +78,106 @@ const getSeriesLabel = (product: HttpTypes.StoreProduct) => {
   return "Catalog Item"
 }
 
+const cardActionClass =
+  "inline-flex min-h-9 items-center justify-center whitespace-nowrap bg-[#a51634] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-white transition-colors hover:bg-[#870f29] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1b3f73]"
+
 export default function CatalogProductCard({
   product,
+  collectionCountryCode,
 }: {
   product: HttpTypes.StoreProduct
+  collectionCountryCode?: string
 }) {
   const { cheapestPrice } = getProductPrice({ product })
-  const specificationLines = getSpecificationLines(product)
+  const specificationLines = collectionCountryCode
+    ? []
+    : getSpecificationLines(product)
   const inventoryState = getInventoryState(product)
-  const seriesLabel = getSeriesLabel(product)
-  const productImage = product.thumbnail || product.images?.[0]?.url
+  const seriesLabel = collectionCountryCode ? null : getSeriesLabel(product)
+  const imageSources = Array.from(
+    new Set(
+      [
+        product.thumbnail,
+        ...(product.images ?? []).map(({ url }) => url),
+      ].filter((url): url is string => Boolean(url))
+    )
+  )
 
   if (!product.handle) {
     return null
   }
 
-  return (
-    <LocalizedClientLink
-      href={`/products/${product.handle}`}
-      className="group block h-full"
-    >
-      <article
-        className="h-full border border-[#dde3eb] bg-white transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_45px_-28px_rgba(19,35,63,0.45)]"
-        data-testid="product-wrapper"
-      >
-        <div className="relative aspect-square overflow-hidden bg-[#f4f6fa] p-8">
-          {productImage ? (
-            <Image
-              src={productImage}
-              alt={product.title}
-              width={520}
-              height={520}
-              sizes="(max-width: 768px) 100vw, (max-width: 1280px) 50vw, 25vw"
-              className="h-full w-full object-contain transition-transform duration-500 group-hover:scale-110"
-            />
-          ) : (
-            <div className="absolute inset-0 flex items-center justify-center text-[#9aa7b8]">
-              <PlaceholderImage size={24} />
-            </div>
-          )}
-        </div>
+  const productHref = `/products/${product.handle}`
+  const variant = product.variants?.[0]
+  const hasMultipleVariants = (product.variants?.length ?? 0) > 1
+  const canOrder =
+    variant &&
+    (!variant.manage_inventory ||
+      variant.allow_backorder ||
+      (variant.inventory_quantity ?? 0) > 0)
 
-        <div className="p-5">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#9aa7b8]">
+  let action = (
+    <span className={`${cardActionClass} group-hover:bg-[#870f29]`}>
+      View Product
+    </span>
+  )
+
+  if (collectionCountryCode) {
+    action = hasMultipleVariants ? (
+      <LocalizedClientLink
+        href={productHref}
+        className={`${cardActionClass} relative z-20`}
+      >
+        Select options
+      </LocalizedClientLink>
+    ) : (
+      <CollectionCartButton
+        variantId={canOrder ? variant.id : undefined}
+        countryCode={collectionCountryCode}
+        productTitle={product.title}
+        unavailableLabel={variant ? "Out of stock" : "Unavailable"}
+        className={cardActionClass}
+      />
+    )
+  }
+
+  return (
+    <article
+      className="group relative flex h-full flex-col border border-[#dde3eb] bg-white transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_45px_-28px_rgba(19,35,63,0.45)]"
+      data-testid="product-wrapper"
+    >
+      <div className="relative aspect-square overflow-hidden bg-[#f4f6fa] p-8">
+        <ProductImage
+          key={JSON.stringify(imageSources)}
+          sources={imageSources}
+          title={product.title}
+        />
+      </div>
+
+      <div className="flex flex-1 flex-col p-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          {seriesLabel && (
+            <span className="min-w-0 text-[10px] font-bold uppercase tracking-[0.2em] text-[#9aa7b8] [overflow-wrap:anywhere]">
               {seriesLabel}
             </span>
-            <span
-              className={`px-2 py-1 text-[9px] font-bold uppercase tracking-[0.14em] ${inventoryState.className}`}
-            >
-              {inventoryState.label}
-            </span>
-          </div>
+          )}
+          <span
+            className={`px-2 py-1 text-[9px] font-bold uppercase tracking-[0.14em] ${inventoryState.className}`}
+          >
+            {inventoryState.label}
+          </span>
+        </div>
 
-          <h3 className="mb-4 min-h-[3.2rem] text-base font-bold uppercase leading-tight tracking-[0.02em] text-[#1a1f28]">
+        <h3 className="mb-3 min-h-10 text-base font-bold uppercase leading-tight tracking-[0.02em] text-[#1a1f28] [overflow-wrap:anywhere]">
+          <LocalizedClientLink
+            href={productHref}
+            className="after:absolute after:inset-0 after:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1b3f73]"
+          >
             {product.title}
-          </h3>
+          </LocalizedClientLink>
+        </h3>
 
+        {specificationLines.length > 0 && (
           <div className="mb-5 space-y-1 bg-[#f1f4f8] p-3">
             <p className="text-[9px] font-bold uppercase tracking-[0.2em] text-[#8a97a9]">
               Specifications
@@ -148,24 +191,22 @@ export default function CatalogProductCard({
               </p>
             ))}
           </div>
+        )}
 
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div className="flex flex-col">
-              {cheapestPrice?.price_type === "sale" && (
-                <span className="text-xs text-[#8d98ab] line-through">
-                  {cheapestPrice.original_price}
-                </span>
-              )}
-              <span className="text-xl font-black tracking-[-0.01em] text-[#1a1f28]">
-                {cheapestPrice?.calculated_price || "Price on request"}
+        <div className="mt-auto flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-col">
+            {cheapestPrice?.price_type === "sale" && (
+              <span className="text-xs text-[#8d98ab] line-through">
+                {cheapestPrice.original_price}
               </span>
-            </div>
-            <span className="inline-flex bg-[#a51634] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-white transition-colors duration-200 group-hover:bg-[#870f29]">
-              View Product
+            )}
+            <span className="text-xl font-black tracking-[-0.01em] text-[#1a1f28]">
+              {cheapestPrice?.calculated_price || "Price on request"}
             </span>
           </div>
+          {action}
         </div>
-      </article>
-    </LocalizedClientLink>
+      </div>
+    </article>
   )
 }

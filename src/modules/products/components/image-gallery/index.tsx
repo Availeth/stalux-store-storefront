@@ -1,5 +1,6 @@
 "use client"
 
+import { productContactUrl } from "@lib/constants"
 import { HttpTypes } from "@medusajs/types"
 import Image from "next/image"
 import { useSearchParams } from "next/navigation"
@@ -92,6 +93,19 @@ const ImageGallery = ({
           })}
         </ul>
       )}
+
+      <p className="text-xs leading-relaxed text-[#4c5a71]">
+        <span className="block">
+          Product image is representative. Revision or series may vary.
+        </span>
+        <a
+          href={productContactUrl}
+          className="font-medium text-[#1b3f73] underline underline-offset-2 hover:text-[#10253e]"
+        >
+          Contact us
+        </a>{" "}
+        to request a specific version.
+      </p>
     </div>
   )
 }

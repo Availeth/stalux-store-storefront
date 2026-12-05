@@ -11,44 +11,6 @@ type ProductTabsProps = {
   classificationLabel?: string
 }
 
-const stringOrNull = (value: unknown) => {
-  if (
-    typeof value === "string" ||
-    typeof value === "number" ||
-    typeof value === "boolean"
-  ) {
-    return String(value)
-  }
-
-  return null
-}
-
-const extractMetadataValue = (
-  metadata: Record<string, unknown>,
-  keys: string[]
-) => {
-  for (const key of keys) {
-    const value = stringOrNull(metadata[key])
-
-    if (value) {
-      return value
-    }
-  }
-
-  return null
-}
-
-const getFileNameFromUrl = (url: string) => {
-  try {
-    const pathname = new URL(url).pathname
-    const fileName = pathname.split("/").pop()
-
-    return fileName ? decodeURIComponent(fileName) : url
-  } catch {
-    return url
-  }
-}
-
 const getProductDetails = (product: HttpTypes.StoreProduct) => {
   const { length, width, height } = product
   const dimensions =
@@ -79,54 +41,6 @@ const getProductDetails = (product: HttpTypes.StoreProduct) => {
       value: product.variants?.find((variant) => variant.sku)?.sku,
     },
   ].flatMap(({ label, value }) => (value ? [{ label, value }] : []))
-}
-
-const getDownloads = (product: HttpTypes.StoreProduct) => {
-  const metadata = (product.metadata ?? {}) as Record<string, unknown>
-
-  const items = [
-    {
-      label: "3D Dataset",
-      value: extractMetadataValue(metadata, [
-        "cad_url",
-        "cad_file",
-        "step_url",
-        "step_file",
-      ]),
-    },
-    {
-      label: "Schematics",
-      value: extractMetadataValue(metadata, [
-        "schematic_url",
-        "drawing_url",
-        "wiring_url",
-      ]),
-    },
-    {
-      label: "User Guide",
-      value: extractMetadataValue(metadata, [
-        "manual_url",
-        "datasheet_url",
-        "brochure_url",
-      ]),
-    },
-    {
-      label: "Compliance",
-      value: extractMetadataValue(metadata, [
-        "compliance_url",
-        "certificate_url",
-      ]),
-    },
-  ]
-
-  return items.map((item) => {
-    const fileName = item.value ? getFileNameFromUrl(item.value) : null
-
-    return {
-      ...item,
-      fileName,
-    }
-  })
 }
 
 const shippingHighlights = [
@@ -182,111 +96,62 @@ const ProductTabs = ({
   ]
   if (!sections.length || details.length)
     sections.push({ label: "Product details", rows: details })
-  const downloads = getDownloads(product)
-
   return (
     <div className="space-y-6">
-      <section className="grid grid-cols-1 gap-6 small:grid-cols-12">
-        <div className="small:col-span-8 rounded-2xl border border-[#e3bebd]/30 bg-[#f3f3f6] p-6 small:p-8">
-          <h2 className="mb-6 border-b border-[#e3bebd]/30 pb-4 text-2xl font-black uppercase tracking-tight text-[#1a1c1e] small:text-3xl">
-            Specifications
-          </h2>
+      <section
+        aria-labelledby="product-specifications-heading"
+        className="min-w-0 rounded-2xl bg-[#1a1c1e] p-6 text-white small:p-8"
+      >
+        <h2
+          id="product-specifications-heading"
+          className="text-xl font-black uppercase tracking-tight"
+        >
+          Specifications
+        </h2>
 
-          <div className="space-y-7">
-            {sections.map(({ label, rows }, index) => (
-              <section
-                key={`${label}-${index}`}
-                aria-labelledby={`specification-section-${index}`}
+        <div className="mt-5 space-y-6">
+          {sections.map(({ label, rows }, index) => (
+            <section
+              key={`${label}-${index}`}
+              aria-labelledby={`specification-section-${index}`}
+            >
+              <h3
+                id={`specification-section-${index}`}
+                className="mb-3 [overflow-wrap:anywhere] text-base font-bold"
               >
-                <h3
-                  id={`specification-section-${index}`}
-                  className="break-words border-b border-[#e3bebd]/50 pb-2 text-base font-bold text-[#1a1c1e]"
-                >
-                  {label}
-                </h3>
-                {rows.length ? (
-                  <dl className="divide-y divide-[#e3bebd]/25">
-                    {rows.map(({ label, value }, row) => (
-                      <div
-                        key={`${label}-${row}`}
-                        className="grid min-w-0 grid-cols-1 gap-1 py-2.5 xsmall:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xsmall:gap-4"
-                      >
-                        <dt className="min-w-0 [overflow-wrap:anywhere] text-xs font-semibold text-[#5b4040]">
-                          {label}
-                        </dt>
-                        <dd className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-sm text-[#1a1c1e]">
-                          {Array.isArray(value) ? (
-                            <ul className="list-inside list-disc">
-                              {value.map((item, index) => (
-                                <li key={`${item}-${index}`}>{item}</li>
-                              ))}
-                            </ul>
-                          ) : (
-                            value
-                          )}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                ) : (
-                  <p className="py-3 text-sm text-[#5b4040]">
-                    Specification information unavailable.
-                  </p>
-                )}
-              </section>
-            ))}
-          </div>
-        </div>
-
-        <div className="min-w-0 self-start small:col-span-4 rounded-2xl bg-[#1a1c1e] p-6 text-white small:p-8">
-          <h3 className="text-xl font-black uppercase tracking-tight">
-            Downloads & CAD
-          </h3>
-          <ul className="mt-5 space-y-3">
-            {downloads.map((download) => {
-              if (!download.value) {
-                return (
-                  <li
-                    key={download.label}
-                    className="flex items-center justify-between bg-white/10 p-4"
-                  >
-                    <div>
-                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/70">
-                        {download.label}
-                      </p>
-                      <p className="text-sm font-semibold">Unavailable</p>
+                {label}
+              </h3>
+              {rows.length ? (
+                <dl className="grid grid-cols-1 gap-3 small:grid-cols-2">
+                  {rows.map(({ label, value }, row) => (
+                    <div
+                      key={`${label}-${row}`}
+                      className="min-w-0 bg-white/10 p-4 [overflow-wrap:anywhere]"
+                    >
+                      <dt className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/70">
+                        {label}
+                      </dt>
+                      <dd className="whitespace-pre-wrap text-sm font-semibold">
+                        {Array.isArray(value) ? (
+                          <ul className="list-inside list-disc">
+                            {value.map((item, index) => (
+                              <li key={`${item}-${index}`}>{item}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          value
+                        )}
+                      </dd>
                     </div>
-                    <span className="text-xs font-bold uppercase tracking-[0.2em] text-white/60">
-                      -
-                    </span>
-                  </li>
-                )
-              }
-
-              return (
-                <li key={download.label}>
-                  <a
-                    href={download.value}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center justify-between gap-3 bg-white/10 p-4 transition-colors hover:bg-[#c41e3a]"
-                  >
-                    <div>
-                      <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/70">
-                        {download.label}
-                      </p>
-                      <p className="break-all text-sm font-semibold">
-                        {download.fileName ?? "Download File"}
-                      </p>
-                    </div>
-                    <span className="text-xs font-black uppercase tracking-[0.2em]">
-                      Open
-                    </span>
-                  </a>
-                </li>
-              )
-            })}
-          </ul>
+                  ))}
+                </dl>
+              ) : (
+                <p className="bg-white/10 p-4 text-sm text-white/70">
+                  Specification information unavailable.
+                </p>
+              )}
+            </section>
+          ))}
         </div>
       </section>
 

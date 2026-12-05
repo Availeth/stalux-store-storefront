@@ -1,5 +1,5 @@
 import { HttpTypes } from "@medusajs/types"
-import { Heading, Text, clx } from "@medusajs/ui"
+import { Heading, Text } from "@medusajs/ui"
 import LocalizedClientLink from "@modules/common/components/localized-client-link"
 
 type ProductInfoProps = {
@@ -9,16 +9,6 @@ type ProductInfoProps = {
 const ProductInfo = ({ product }: ProductInfoProps) => {
   const productVariants = product.variants ?? []
 
-  const inStock =
-    productVariants.length === 0 ||
-    productVariants.some((variant) => {
-      if (!variant.manage_inventory || variant.allow_backorder) {
-        return true
-      }
-
-      return (variant.inventory_quantity ?? 0) > 0
-    })
-
   const primaryTag = (product.tags?.[0] as { value?: string } | undefined)
     ?.value
   const seriesLabel = primaryTag ?? product.collection?.title ?? "Catalog Item"
@@ -27,22 +17,9 @@ const ProductInfo = ({ product }: ProductInfoProps) => {
   return (
     <section id="product-info" className="rounded-2xl bg-white p-7">
       <div className="flex flex-col gap-6">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="bg-[#f3f3f6] px-3 py-1 text-[10px] font-black uppercase tracking-[0.2em] text-[#5b4040]">
-            {seriesLabel}
-          </span>
-          <span
-            className={clx(
-              "px-3 py-1 text-[10px] font-black uppercase tracking-[0.2em]",
-              {
-                "bg-[#e8f6ec] text-[#17763d]": inStock,
-                "bg-[#fff1dc] text-[#9a5d00]": !inStock,
-              }
-            )}
-          >
-            {inStock ? "In Stock" : "Lead Time"}
-          </span>
-        </div>
+        <span className="self-start bg-[#f3f3f6] px-3 py-1 text-[10px] font-black uppercase tracking-[0.2em] text-[#5b4040]">
+          {seriesLabel}
+        </span>
 
         <div className="flex items-center gap-3 text-[10px] font-bold uppercase tracking-[0.22em] text-[#5b4040]">
           <span>SKU: {sku ?? product.handle?.toUpperCase() ?? "N/A"}</span>

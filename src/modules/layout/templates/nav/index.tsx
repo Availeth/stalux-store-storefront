@@ -19,6 +19,7 @@ import { StoreRegion } from "@medusajs/types"
 import LocalizedClientLink from "@modules/common/components/localized-client-link"
 import CartButton from "@modules/layout/components/cart-button"
 import HeaderSearchForm from "@modules/layout/components/header-search-form"
+import ScrollAwareNav from "@modules/layout/components/scroll-aware-nav"
 import SideMenu from "@modules/layout/components/side-menu"
 
 const headerHighlights = [
@@ -53,7 +54,7 @@ export default async function Nav() {
   ])
 
   return (
-    <div className="sticky inset-x-0 top-0 z-50 border-b border-[#d8dfe8] bg-[#f4f6f8]">
+    <ScrollAwareNav>
       <div className="bg-[#c21d2e] py-2">
         <p className="px-4 text-center text-[10px] font-semibold uppercase leading-snug tracking-[0.12em] text-white xsmall:text-[11px] small:text-[12px]">
           Global Supplier - Expert Support - Fast Shipping
@@ -150,6 +151,6 @@ export default async function Nav() {
           </ul>
         </div>
       </div>
-    </div>
+    </ScrollAwareNav>
   )
 }
