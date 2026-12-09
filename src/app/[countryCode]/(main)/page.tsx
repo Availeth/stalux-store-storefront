@@ -1,5 +1,6 @@
 import { Metadata } from "next"
 
+import { getCatalogCategories } from "@lib/data/categories"
 import { listProducts } from "@lib/data/products"
 import StaluxHome from "@modules/home/components/stalux-home"
 
@@ -15,16 +16,21 @@ export default async function Home(props: {
   const params = await props.params
   const { countryCode } = params
 
-  const {
-    response: { products: featuredProducts },
-  } = await listProducts({
-    countryCode,
-    queryParams: {
-      limit: 4,
+  const [
+    {
+      response: { products: featuredProducts },
     },
-  })
+    categories,
+  ] = await Promise.all([
+    listProducts({ countryCode, queryParams: { limit: 4 } }),
+    getCatalogCategories().catch(() => []),
+  ])
 
   return (
-    <StaluxHome countryCode={countryCode} featuredProducts={featuredProducts} />
+    <StaluxHome
+      countryCode={countryCode}
+      featuredProducts={featuredProducts}
+      categories={categories}
+    />
   )
 }

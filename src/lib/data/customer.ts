@@ -1,6 +1,8 @@
 "use server"
 
 import { sdk } from "@lib/config"
+import { useStaluxCommerce } from "@lib/commerce/mode"
+import { authClient } from "@lib/commerce/auth"
 import medusaError from "@lib/util/medusa-error"
 import { HttpTypes } from "@medusajs/types"
 import { revalidateTag } from "next/cache"
@@ -68,6 +70,19 @@ export async function signup(_currentState: unknown, formData: FormData) {
     phone: formData.get("phone") as string,
   }
 
+  if (useStaluxCommerce) {
+    const { email,...profile } = customerForm
+    const redirectUrl = process.env.NEXT_PUBLIC_BASE_URL
+    const { data,error } = await (await authClient()).auth.signUp({
+      email,password,options:{ data:profile,
+        emailRedirectTo:redirectUrl ? new URL("/auth/callback",redirectUrl).href : undefined },
+    })
+    if (error) return error.message
+    if (!data.session) return "Check your email to confirm your account."
+    await transferCart()
+    return
+  }
+
   try {
     const token = await sdk.auth.register("customer", "emailpass", {
       email: customerForm.email,
@@ -108,6 +123,13 @@ export async function login(_currentState: unknown, formData: FormData) {
   const email = formData.get("email") as string
   const password = formData.get("password") as string
 
+  if (useStaluxCommerce) {
+    const { error } = await (await authClient()).auth.signInWithPassword({email,password})
+    if (error) return "Unable to sign in. Check your details or recover your account."
+    await transferCart()
+    return
+  }
+
   try {
     await sdk.auth
       .login("customer", "emailpass", { email, password })
@@ -128,7 +150,8 @@ export async function login(_currentState: unknown, formData: FormData) {
 }
 
 export async function signout(countryCode: string) {
-  await sdk.auth.logout()
+  if (useStaluxCommerce) await (await authClient()).auth.signOut()
+  else await sdk.auth.logout()
 
   await removeAuthToken()
 

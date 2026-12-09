@@ -10,6 +10,7 @@ const requiredEnvs = [
 ]
 
 function checkEnvVariables() {
+  if (process.env.STALUX_COMMERCE === "postgres") return
   const missingEnvs = requiredEnvs.filter(function (env) {
     return !process.env[env.key]
   })

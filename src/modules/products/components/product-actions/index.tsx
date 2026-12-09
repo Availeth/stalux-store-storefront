@@ -102,9 +102,9 @@ export default function ProductActions({
   if (selectedVariant) {
     availability = "In Stock"
     if (exceedsStock) {
-      availability = selectedVariant.allow_backorder
-        ? "Backorder"
-        : "Out of Stock"
+      availability = selectedVariant.metadata?.availability_unconfirmed
+        ? "Check availability"
+        : selectedVariant.allow_backorder ? "Backorder" : "Out of Stock"
     }
   }
 
@@ -183,6 +183,12 @@ export default function ProductActions({
           )}
 
           <ProductPrice product={product} variant={selectedVariant} />
+          {typeof selectedVariant?.metadata?.manufacturer_part_number === "string" && (
+            <p className="mt-2 text-sm">Manufacturer part number {selectedVariant.metadata.manufacturer_part_number}</p>
+          )}
+          {typeof selectedVariant?.metadata?.lead_days === "number" && (
+            <p className="mt-1 text-sm">Supplier lead time {selectedVariant.metadata.lead_days} days</p>
+          )}
 
           <div className="mt-6">
             <PurchaseControls

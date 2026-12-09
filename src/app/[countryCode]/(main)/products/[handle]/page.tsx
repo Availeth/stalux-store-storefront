@@ -1,3 +1,4 @@
+import { useStaluxCommerce } from "@lib/commerce/mode"
 import { getCatalogCategories } from "@lib/data/categories"
 import { getCategoryPath } from "@lib/util/catalog-categories"
 import { readProductSpecifications } from "@lib/util/product-specifications"
@@ -12,7 +13,11 @@ type Props = {
   params: Promise<{ countryCode: string; handle: string }>
 }
 
+// These pages render live supplier availability and the visitor’s cart.
+export const dynamic = "force-dynamic"
+
 export async function generateStaticParams() {
+  if (useStaluxCommerce) return []
   try {
     const countryCodes = await listRegions().then((regions) =>
       regions?.map((r) => r.countries?.map((c) => c.iso_2)).flat()
@@ -78,10 +83,10 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   }
 
   return {
-    title: `${product.title} | Medusa Store`,
+    title: `${product.title} | Stalux`,
     description: `${product.title}`,
     openGraph: {
-      title: `${product.title} | Medusa Store`,
+      title: `${product.title} | Stalux`,
       description: `${product.title}`,
       images: product.thumbnail ? [product.thumbnail] : [],
     },

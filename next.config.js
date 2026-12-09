@@ -13,7 +13,9 @@ const S3_PATHNAME = process.env.MEDUSA_CLOUD_S3_PATHNAME
  */
 const nextConfig = {
   reactStrictMode: true,
+  experimental: { serverActions: { bodySizeLimit: "5mb" } },
   async redirects() {
+    if (process.env.STALUX_COMMERCE === "postgres") return []
     return [
       {
         source: "/admin",
@@ -24,7 +26,7 @@ const nextConfig = {
   },
   logging: {
     fetches: {
-      fullUrl: true,
+      fullUrl: process.env.STALUX_COMMERCE !== "postgres",
     },
   },
   eslint: {
@@ -55,6 +57,12 @@ const nextConfig = {
         protocol: "https",
         hostname: "gynuapdbqgvqkdcorxbt.supabase.co",
       },
+      ...(process.env.NEXT_PUBLIC_SUPABASE_URL
+        ? [{ protocol: new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).protocol.slice(0, -1),
+            hostname: new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).hostname,
+            port: new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).port,
+            pathname: "/storage/v1/object/public/catalog-media/**" }]
+        : []),
       ...(S3_HOSTNAME && S3_PATHNAME
         ? [
             {

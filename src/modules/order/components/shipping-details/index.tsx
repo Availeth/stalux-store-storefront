@@ -9,6 +9,7 @@ type ShippingDetailsProps = {
 }
 
 const ShippingDetails = ({ order }: ShippingDetailsProps) => {
+  const tracking = order.metadata?.stalux_shipments as { carrier:string;tracking_number:string }[] | undefined
   return (
     <div>
       <Heading level="h2" className="flex flex-row text-3xl-regular my-6">
@@ -65,6 +66,10 @@ const ShippingDetails = ({ order }: ShippingDetailsProps) => {
           </Text>
         </div>
       </div>
+      {tracking?.length ? <div className="mt-6">
+        <Heading level="h3" className="mb-2 text-lg">Shipment tracking</Heading>
+        <ul>{tracking.map((shipment,index)=><li key={index}>{shipment.carrier} · {shipment.tracking_number}</li>)}</ul>
+      </div> : null}
       <Divider className="mt-8" />
     </div>
   )

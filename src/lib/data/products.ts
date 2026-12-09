@@ -1,6 +1,8 @@
 "use server"
 
 import { sdk } from "@lib/config"
+import { useStaluxCommerce } from "@lib/commerce/mode"
+import { catalogProducts } from "@lib/commerce/catalog"
 import { sortProducts } from "@lib/util/sort-products"
 import {
   CatalogFilters,
@@ -114,6 +116,11 @@ export const listProductsWithSort = async ({
   const limit = queryParams?.limit || 12
 
   const currentPage = Math.max(1, page)
+  if (useStaluxCommerce) {
+    const offset = (currentPage - 1) * limit
+    const response = await catalogProducts({ ...queryParams,...filters,order:sortBy,limit,offset })
+    return { response,nextPage:response.count>offset+limit ? currentPage+1 : null,queryParams }
+  }
   const hasLocalFilters = Boolean(
     filters?.voltage || filters?.ip || filters?.inStock
   )

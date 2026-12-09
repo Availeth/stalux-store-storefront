@@ -1,11 +1,16 @@
 import "server-only"
 import { cookies as nextCookies } from "next/headers"
+import { useStaluxCommerce } from "@lib/commerce/mode"
 
 export const getAuthHeaders = async (): Promise<
   { authorization: string } | {}
 > => {
   try {
     const cookies = await nextCookies()
+    if (useStaluxCommerce) {
+      return cookies.getAll().some(({name})=>name.startsWith("sb-") && /-auth-token(?:\.\d+)?$/.test(name))
+        ? { authorization:"Supabase session" } : {}
+    }
     const token = cookies.get("_medusa_jwt")?.value
 
     if (!token) {
@@ -24,7 +29,7 @@ export const getCacheTag = async (tag: string): Promise<string> => {
     const cacheId = cookies.get("_medusa_cache_id")?.value
 
     if (!cacheId) {
-      return ""
+      return useStaluxCommerce ? "stalux-" + tag : ""
     }
 
     return `${tag}-${cacheId}`
@@ -68,12 +73,12 @@ export const removeAuthToken = async () => {
 
 export const getCartId = async () => {
   const cookies = await nextCookies()
-  return cookies.get("_medusa_cart_id")?.value
+  return cookies.get(useStaluxCommerce ? "stalux_cart" : "_medusa_cart_id")?.value
 }
 
 export const setCartId = async (cartId: string) => {
   const cookies = await nextCookies()
-  cookies.set("_medusa_cart_id", cartId, {
+  cookies.set(useStaluxCommerce ? "stalux_cart" : "_medusa_cart_id", cartId, {
     maxAge: 60 * 60 * 24 * 7,
     httpOnly: true,
     sameSite: "strict",
@@ -83,7 +88,7 @@ export const setCartId = async (cartId: string) => {
 
 export const removeCartId = async () => {
   const cookies = await nextCookies()
-  cookies.set("_medusa_cart_id", "", {
+  cookies.set(useStaluxCommerce ? "stalux_cart" : "_medusa_cart_id", "", {
     maxAge: -1,
   })
 }

@@ -1,3 +1,5 @@
+For the Next.js dropshipping backend, see the [Stalux setup and cutover guide](docs/dropshipping-backend.md).
+
 <p align="center">
   <a href="https://www.medusajs.com">
   <picture>

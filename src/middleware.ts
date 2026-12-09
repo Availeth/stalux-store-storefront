@@ -1,3 +1,5 @@
+import { createServerClient } from "@supabase/ssr"
+import { useStaluxCommerce } from "./lib/commerce/mode"
 import { HttpTypes } from "@medusajs/types"
 import { NextRequest, NextResponse } from "next/server"
 
@@ -104,6 +106,32 @@ async function getCountryCode(
  * Middleware to handle region selection and onboarding status.
  */
 export async function middleware(request: NextRequest) {
+  const pathname = request.nextUrl.pathname
+  if (useStaluxCommerce) {
+    if (!/^\/(?:us|admin|auth)(?:\/|$)/.test(pathname) && !pathname.includes(".")) {
+      const url = request.nextUrl.clone()
+      url.pathname = "/us" + (pathname === "/" ? "" : pathname)
+      return NextResponse.redirect(url)
+    }
+    let response = NextResponse.next({ request })
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+    const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+    if (url && key && request.cookies.getAll().some(({ name }) => name.startsWith("sb-") && /-auth-token(?:\.\d+)?$/.test(name))) {
+      const client = createServerClient(url,key,{
+        cookies:{
+          getAll:()=>request.cookies.getAll(),
+          setAll(values) {
+            values.forEach(({ name,value })=>request.cookies.set(name,value))
+            response=NextResponse.next({ request })
+            values.forEach(({ name,value,options })=>response.cookies.set(name,value,{...options,httpOnly:true}))
+          },
+        },
+      })
+      await client.auth.getClaims()
+    }
+    return response
+  }
+
   let redirectUrl = request.nextUrl.href
 
   let response = NextResponse.redirect(redirectUrl, 307)

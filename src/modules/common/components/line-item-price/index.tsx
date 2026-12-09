@@ -14,9 +14,8 @@ const LineItemPrice = ({
   style = "default",
   currencyCode,
 }: LineItemPriceProps) => {
-  const { total, original_total } = item
-  const originalPrice = original_total
-  const currentPrice = total
+  const currentPrice = item.total ?? item.unit_price * item.quantity
+  const originalPrice = item.original_total ?? currentPrice
   const hasReducedPrice = currentPrice < originalPrice
 
   return (

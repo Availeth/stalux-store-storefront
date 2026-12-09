@@ -4,54 +4,17 @@ import LocalizedClientLink from "@modules/common/components/localized-client-lin
 
 const footerSections = [
   {
-    heading: "Documentation",
+    heading: "Shop",
     links: [
-      {
-        label: "Technical Documentation",
-        href: "https://www.staluxautomation.com/technical-documentation",
-      },
-      {
-        label: "CAD Files",
-        href: "https://www.staluxautomation.com/cad-files",
-      },
-      {
-        label: "Software Downloads",
-        href: "https://www.staluxautomation.com/software-downloads",
-      },
+      { label: "All products", href: "/store" },
+      { label: "Featured components", href: "/#featured-products" },
     ],
   },
   {
-    heading: "Legal & Compliance",
+    heading: "Your account",
     links: [
-      {
-        label: "Compliance",
-        href: "https://www.staluxautomation.com/compliance",
-      },
-      {
-        label: "Privacy Policy",
-        href: "https://www.staluxautomation.com/privacy-policy",
-      },
-      {
-        label: "Terms of Service",
-        href: "https://www.staluxautomation.com/terms-of-service",
-      },
-    ],
-  },
-  {
-    heading: "Corporate",
-    links: [
-      {
-        label: "About Us",
-        href: "https://www.staluxautomation.com/about-us",
-      },
-      {
-        label: "Career Hub",
-        href: "https://www.staluxautomation.com/careers",
-      },
-      {
-        label: "Contact Engineering",
-        href: "https://www.staluxautomation.com/contact-engineering",
-      },
+      { label: "My account", href: "/account" },
+      { label: "Shopping cart", href: "/cart" },
     ],
   },
 ]
@@ -77,15 +40,15 @@ export default function Footer() {
   return (
     <footer className="w-full bg-[#f4f6f8] px-3 pb-4 pt-10 small:px-5 small:pb-6 small:pt-14">
       <div className="mx-auto w-full max-w-[2000px] rounded-[20px] border border-[#202f44] bg-[#0b111a] px-6 py-10 small:px-10 small:py-12 medium:px-14 medium:py-14">
-        <div className="grid gap-x-8 gap-y-12 medium:grid-cols-[1.3fr_repeat(3,minmax(0,1fr))]">
+        <div className="grid gap-x-8 gap-y-10 small:grid-cols-[1fr_2fr]">
           <section>
             <LocalizedClientLink
               href="/"
-              className="inline-block text-[clamp(1.8rem,2.6vw,2.5rem)] font-semibold uppercase tracking-[-0.015em] text-white"
+              className="inline-block text-[clamp(1.8rem,2.6vw,2.5rem)] font-semibold uppercase tracking-[-0.015em] text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
             >
               Stalux Automation
             </LocalizedClientLink>
-            <p className="mt-8 max-w-[26ch] text-[0.93rem] font-medium uppercase leading-[1.8] tracking-[0.18em] text-[#5d708e]">
+            <p className="mt-6 max-w-[26ch] text-[0.93rem] font-medium uppercase leading-[1.8] tracking-[0.18em] text-[#a3b3c9]">
               © {currentYear} Stalux Automation. Engineered for precision.
               Globally certified.
             </p>
@@ -103,29 +66,27 @@ export default function Footer() {
             </ul>
           </section>
 
-          {footerSections.map((section) => {
-            return (
+          <nav aria-label="Footer" className="grid gap-8 xsmall:grid-cols-2">
+            {footerSections.map((section) => (
               <section key={section.heading}>
-                <h2 className="text-[0.92rem] font-semibold uppercase tracking-[0.34em] text-[#f6fbff]">
+                <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[#f6fbff]">
                   {section.heading}
                 </h2>
-                <ul className="mt-7 space-y-5">
+                <ul className="mt-2">
                   {section.links.map((link) => (
                     <li key={link.label}>
-                      <a
+                      <LocalizedClientLink
                         href={link.href}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex text-[1rem] font-medium uppercase tracking-[0.16em] text-[#4f6484] transition-colors duration-200 hover:text-[#dce8fb]"
+                        className="inline-flex min-h-11 items-center text-sm font-medium text-[#b6c3d6] hover:text-white hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                       >
                         {link.label}
-                      </a>
+                      </LocalizedClientLink>
                     </li>
                   ))}
                 </ul>
               </section>
-            )
-          })}
+            ))}
+          </nav>
         </div>
       </div>
     </footer>

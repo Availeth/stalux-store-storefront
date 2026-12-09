@@ -1,3 +1,4 @@
+import { useStaluxCommerce } from "@lib/commerce/mode"
 import { Metadata } from "next"
 import { notFound } from "next/navigation"
 
@@ -17,7 +18,11 @@ type Props = {
 
 export const PRODUCT_LIMIT = 12
 
+// These pages render live supplier availability and the visitor’s cart.
+export const dynamic = "force-dynamic"
+
 export async function generateStaticParams() {
+  if (useStaluxCommerce) return []
   const { collections } = await listCollections({
     fields: "*products",
   })
@@ -59,7 +64,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   }
 
   const metadata = {
-    title: `${collection.title} | Medusa Store`,
+    title: `${collection.title} | Stalux`,
     description: `${collection.title} collection`,
   } as Metadata
 

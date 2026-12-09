@@ -3,7 +3,7 @@ import { ShoppingCart } from "@medusajs/icons"
 import { Button } from "@medusajs/ui"
 
 export type PurchaseControlsProps = {
-  availability: "In Stock" | "Backorder" | "Out of Stock" | null
+  availability: "In Stock" | "Backorder" | "Out of Stock" | "Check availability" | null
   quantity: number | ""
   maxQuantity: number
   onQuantityChange: (quantity: number | "") => void

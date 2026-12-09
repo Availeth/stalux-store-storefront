@@ -1,3 +1,4 @@
+import { useStaluxCommerce } from "@lib/commerce/mode"
 import { Metadata } from "next"
 import { notFound } from "next/navigation"
 
@@ -12,7 +13,11 @@ type Props = {
   searchParams: Promise<CatalogSearchParams>
 }
 
+// These pages render live supplier availability and the visitor’s cart.
+export const dynamic = "force-dynamic"
+
 export async function generateStaticParams() {
+  if (useStaluxCommerce) return []
   const product_categories = await getCatalogCategories()
 
   if (!product_categories) {
