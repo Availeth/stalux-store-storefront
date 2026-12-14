@@ -1,6 +1,6 @@
 # Stalux dropshipping backend
 
-Run the storefront on Node.js 22 or later. Supabase Postgres serves commerce data, Supabase Auth handles customer and staff accounts, and `/admin` opens the Stalux staff workspace. `STALUX_CHECKOUT_ENABLED=true` opens new PayPal payment attempts. Existing captures and reconciliation can still complete during a pause.
+Run the storefront on Node.js 24. Supabase Postgres serves commerce data, Supabase Auth handles customer and staff accounts, and `/admin` opens the Stalux staff workspace. `STALUX_CHECKOUT_ENABLED=true` opens new PayPal payment attempts. Existing captures and reconciliation can still complete during a pause.
 
 ## Set up an isolated environment
 
@@ -27,7 +27,7 @@ alter default privileges in schema commerce
   grant usage, select on sequences to stalux_app;
 ```
 
-On Vercel, use the Supabase **Transaction pooler** URL from the project's Connect panel. Substitute the username `stalux_app.<project-ref>` and its URL-encoded password, keep port `6543`, and set `sslmode=verify-full` for the current Postgres driver. Connect using that runtime URL and verify `select current_user, count(*) from commerce.products;` reports `stalux_app` and the expected count. For migrations use the owner's direct connection or session pooler.
+On Vercel, use the Supabase **Transaction pooler** URL from the project's Connect panel. Substitute the username `stalux_app.<project-ref>` and its URL-encoded password and keep port `6543`. Download the CA certificate from the project's Database settings and put its base64-encoded PEM contents on one line in `STALUX_DATABASE_CA_BASE64`. Remove `sslmode`, `sslrootcert`, and other SSL options from `STALUX_DATABASE_URL` so the app can use the supplied CA to verify the connection. A certificate path from a local machine won't exist on Vercel. For standalone migration commands use the owner's direct connection or session pooler with the local client's TLS settings.
 
 ### Environment variables
 
@@ -36,6 +36,7 @@ Set values separately for Production and Preview. See [the environment template]
 | Variable                                                                              | Setting                                                                     |
 | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `STALUX_DATABASE_URL`                                                                 | Supabase transaction pooler URL for the server's commerce role              |
+| `STALUX_DATABASE_CA_BASE64`                                                           | Base64-encoded Supabase CA certificate for database TLS verification       |
 | `STALUX_CHECKOUT_ENABLED`                                                             | Start with `false`. Set `true` only after checkout verification              |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`                    | Project URL and publishable Auth key                                        |
 | `SUPABASE_SECRET_KEY`                                                                 | Server-only `sb_secret_...` key for catalog uploads and staff invites. Existing `SUPABASE_SERVICE_ROLE_KEY` values are also accepted |

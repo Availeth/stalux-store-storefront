@@ -6,14 +6,38 @@ type Database = Pick<Pool | PoolClient, "query">
 let pool: Pool | undefined
 
 export function database(): Database {
+  if (pool) return pool
+
   const connectionString = process.env.STALUX_DATABASE_URL
   if (!connectionString) throw new Error("STALUX_DATABASE_URL is required")
-  return (pool ??= new Pool({
+
+  const encodedCa = process.env.STALUX_DATABASE_CA_BASE64
+  if (encodedCa) {
+    const { searchParams } = new URL(connectionString)
+    if (
+      ["ssl", "sslmode", "sslrootcert", "sslcert", "sslkey"].some((name) =>
+        searchParams.has(name)
+      )
+    ) {
+      throw new Error(
+        "Remove SSL options from STALUX_DATABASE_URL when using STALUX_DATABASE_CA_BASE64"
+      )
+    }
+  }
+
+  pool = new Pool({
     connectionString,
+    ssl: encodedCa
+      ? {
+          ca: Buffer.from(encodedCa, "base64").toString("utf8"),
+          rejectUnauthorized: true,
+        }
+      : undefined,
     max: 3,
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 10000,
-  }))
+  })
+  return pool
 }
 
 export async function rows<T extends QueryResultRow>(
