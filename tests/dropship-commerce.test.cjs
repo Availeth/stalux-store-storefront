@@ -124,6 +124,8 @@ let capturePending = false
 let verifiedWebhook = true
 const fakeEnvironment = {
   STALUX_DATABASE_URL: "postgres://test",
+  NEXT_PUBLIC_SUPABASE_URL: "https://test.supabase.invalid",
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "test",
   STALUX_CHECKOUT_ENABLED: "true",
   SHIPPO_API_TOKEN: "test",
   PAYPAL_ENVIRONMENT: "live",
@@ -276,6 +278,62 @@ async function create(items) {
   })
   return cart.id
 }
+
+test("password sign-in grants only the permissions of the current staff role", async (t) => {
+  const { adminLogin } = require("../src/app/admin/actions.ts")
+  const { staffAccess } = require("../src/lib/commerce/auth.ts")
+  const user = {
+    id: "11111111-1111-4111-8111-111111111111",
+    email: "staff@example.com",
+  }
+  t.mock.method(global, "fetch", async (url, init) => {
+    const { pathname, search } = new URL(url)
+    if (pathname === "/auth/v1/token" && search === "?grant_type=password") {
+      const { email, password } = JSON.parse(init.body)
+      if (email !== user.email || password !== "test-password")
+        return Response.json(
+          { message: "Invalid credentials" },
+          { status: 400 }
+        )
+      return Response.json({
+        access_token: "test-session",
+        refresh_token: "test-refresh",
+        expires_in: 3600,
+        user,
+      })
+    }
+    assert.equal(pathname, "/auth/v1/user")
+    assert.equal(
+      new Headers(init.headers).get("authorization"),
+      "Bearer test-session"
+    )
+    return Response.json(user)
+  })
+  t.after(async () => {
+    jar.clear()
+    await db.query("delete from commerce.staff where user_id=$1", [user.id])
+  })
+
+  const form = new FormData()
+  form.set("email", user.email)
+  form.set("password", "wrong")
+  assert.ok((await adminLogin({}, form)).error)
+  await assert.rejects(staffAccess("catalog"), { status: 403 })
+  form.set("password", "test-password")
+  await assert.rejects(adminLogin({}, form), {
+    digest: /^NEXT_REDIRECT;[^;]+;\/admin;/,
+  })
+  await assert.rejects(staffAccess("catalog"), { status: 403 })
+
+  await db.query("insert into commerce.staff values ($1,'catalog')", [user.id])
+  assert.equal((await staffAccess("catalog")).user_id, user.id)
+  await assert.rejects(staffAccess("operations"), { status: 403 })
+  await assert.rejects(staffAccess(), { status: 403 })
+  await db.query("update commerce.staff set role='admin' where user_id=$1", [
+    user.id,
+  ])
+  assert.equal((await staffAccess()).user_id, user.id)
+})
 
 test("catalog filters at the database and ignores expired quantities", async () => {
   const available = await catalogProducts({

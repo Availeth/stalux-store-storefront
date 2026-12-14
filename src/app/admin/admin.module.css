@@ -501,18 +501,13 @@ fieldset.stack > .panel {
   background: var(--navy-wash);
 }
 
-.gateHeader .signOut {
-  border-color: #7288a7;
-  color: #fff;
-}
-
 .shell :is(a, button, input, summary, textarea, select):focus-visible {
   outline: 2px solid var(--accent-hover);
   outline-offset: 3px;
 }
 
 .sidebar a:focus-visible,
-.gateHeader :is(a, button):focus-visible {
+.gateHeader a:focus-visible {
   outline-color: var(--rail-focus);
 }
 

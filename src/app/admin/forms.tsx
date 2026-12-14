@@ -1,8 +1,9 @@
 "use client"
 
 import Image from "next/image"
+import Link from "next/link"
 import { useActionState, useEffect, useId, useState, type ReactNode } from "react"
-import { adminLogin, staffMfa, writeAdmin } from "./actions"
+import { adminLogin, writeAdmin } from "./actions"
 import styles from "./admin.module.css"
 import {
   categoryPath,
@@ -75,43 +76,7 @@ export function LoginForm() {
         </div>
       )}
       <button disabled={pending}>Sign in</button>
-      <a href="/auth/recover">Email me a sign-in link</a>
-    </form>
-  )
-}
-
-export function MfaForm({ factor }: { factor?: string }) {
-  const [state, submit, pending] = useActionState(staffMfa, {})
-  return (
-    <form action={submit} className={styles.stack}>
-      <input type="hidden" name="factor" value={state.factor ?? factor ?? ""} />
-      <input type="hidden" name="secret" value={state.secret ?? ""} />
-      {state.secret && (
-        <p>
-          Add this key to your authenticator app.{" "}
-          <code className={styles.detail}>{state.secret}</code>
-        </p>
-      )}
-      {(state.factor || factor) && (
-        <label>
-          Authenticator code
-          <input
-            name="code"
-            autoComplete="one-time-code"
-            inputMode="numeric"
-            pattern="[0-9]{6}"
-            required
-          />
-        </label>
-      )}
-      {state.error && (
-        <div role="alert" className={styles.message}>
-          {state.error}
-        </div>
-      )}
-      <button disabled={pending}>
-        {state.factor || factor ? "Verify code" : "Set up authenticator"}
-      </button>
+      <Link href="/auth/recover">Email me a sign-in link</Link>
     </form>
   )
 }

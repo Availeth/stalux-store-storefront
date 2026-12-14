@@ -180,18 +180,15 @@ export function AdminGate({
   title,
   description,
   children,
-  signedIn = false,
 }: {
   title: string
   description: string
   children: ReactNode
-  signedIn?: boolean
 }) {
   return (
     <div className={`${styles.shell} ${styles.gate}`}>
       <header className={styles.gateHeader}>
         <Brand />
-        {signedIn && <SignOut />}
       </header>
       <section className={styles.gateContent}>
         <PageHeading title={title} description={description} />

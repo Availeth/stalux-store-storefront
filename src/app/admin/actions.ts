@@ -2,12 +2,7 @@
 
 import { revalidatePath, revalidateTag } from "next/cache"
 import { redirect } from "next/navigation"
-import {
-  authClient,
-  serviceClient,
-  staffAccess,
-  staffSession,
-} from "@lib/commerce/auth"
+import { authClient, serviceClient, staffAccess } from "@lib/commerce/auth"
 import {
   saveCategory,
   saveProduct,
@@ -23,8 +18,6 @@ import { randomUUID } from "node:crypto"
 export type ActionState = {
   error?: string
   message?: string
-  factor?: string
-  secret?: string
 }
 const value = (form: FormData, key: string) =>
   String(form.get(key) ?? "").trim()
@@ -83,35 +76,6 @@ export async function adminLogin(
 
 export async function adminLogout() {
   await (await authClient()).auth.signOut()
-  redirect("/admin")
-}
-
-export async function staffMfa(
-  _: ActionState,
-  form: FormData
-): Promise<ActionState> {
-  if (!(await staffSession())) return { error: "Staff access required" }
-  const auth = (await authClient()).auth
-  const factorId = value(form, "factor")
-  if (!factorId) {
-    const { data, error } = await auth.mfa.enroll({
-      factorType: "totp",
-      issuer: "Stalux",
-    })
-    if (error || !data)
-      return { error: "Unable to set up an authenticator. Try again" }
-    return { factor: data.id, secret: data.totp.secret }
-  }
-  const { error } = await auth.mfa.challengeAndVerify({
-    factorId,
-    code: value(form, "code"),
-  })
-  if (error)
-    return {
-      factor: factorId,
-      error: "The verification code was rejected",
-      secret: value(form, "secret") || undefined,
-    }
   redirect("/admin")
 }
 

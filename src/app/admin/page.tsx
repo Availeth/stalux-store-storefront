@@ -1,7 +1,7 @@
 import { PlusMini } from "@medusajs/icons"
 import Link from "next/link"
 import { randomUUID } from "node:crypto"
-import { authClient, staffMfaSatisfied, staffSession } from "@lib/commerce/auth"
+import { staffSession } from "@lib/commerce/auth"
 import { catalogEditor, catalogSettings } from "@lib/commerce/catalog-admin"
 import { one, requireRecord, rows } from "@lib/commerce/db"
 import { readPurchaseOrder, type Order } from "@lib/commerce/orders"
@@ -19,14 +19,7 @@ import {
   type AdminSection,
 } from "./admin-ui"
 import { Dashboard } from "./dashboard"
-import {
-  Form,
-  Input,
-  LoginForm,
-  MfaForm,
-  ProductEditor,
-  TemplateEditor,
-} from "./forms"
+import { Form, Input, LoginForm, ProductEditor, TemplateEditor } from "./forms"
 import styles from "./admin.module.css"
 
 async function Products({
@@ -950,23 +943,6 @@ export default async function Admin({
         <LoginForm />
       </AdminGate>
     )
-  if (!(await staffMfaSatisfied())) {
-    const factor = (await (await authClient()).auth.mfa.listFactors()).data
-      ?.totp[0]?.id
-    return (
-      <AdminGate
-        title="Two-step verification"
-        description={
-          factor
-            ? "Enter the six-digit code from your authenticator app."
-            : "Set up an authenticator app to access the store admin."
-        }
-        signedIn
-      >
-        <MfaForm factor={factor} />
-      </AdminGate>
-    )
-  }
 
   const { section, id, saved, offset, q } = await searchParams
   const query =
