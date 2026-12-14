@@ -22,20 +22,51 @@ export type PayPalRefund = {
   invoice_id?: string
 }
 
-const origin = () =>
-  process.env.PAYPAL_ENVIRONMENT === "live"
-    ? "https://api-m.paypal.com"
-    : "https://api-m.sandbox.paypal.com"
-let oauth: { key: string; token: string; expires: number } | undefined
-
-async function accessToken() {
+function paypalConfiguration() {
+  const environment = process.env.PAYPAL_ENVIRONMENT
   const client = process.env.PAYPAL_CLIENT_ID
   const secret = process.env.PAYPAL_CLIENT_SECRET
-  const key = origin()
-  if (!client || !secret)
+  if (
+    (environment !== "live" && environment !== "sandbox") ||
+    !client ||
+    !secret
+  ) {
     throw new CommerceError("PayPal is temporarily unavailable", 503)
-  if (oauth?.key === key && oauth.expires > Date.now()) return oauth.token
-  const response = await fetch(`${key}/v1/oauth2/token`, {
+  }
+  const baseUrl =
+    environment === "live"
+      ? "https://api-m.paypal.com"
+      : "https://api-m.sandbox.paypal.com"
+  return { baseUrl, client, secret }
+}
+
+export function requirePayPalCheckoutConfiguration() {
+  const { client } = paypalConfiguration()
+  if (
+    process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID !== client ||
+    !process.env.PAYPAL_WEBHOOK_ID
+  ) {
+    throw new CommerceError("PayPal is temporarily unavailable", 503)
+  }
+}
+
+let oauth:
+  | { baseUrl: string; client: string; token: string; expires: number }
+  | undefined
+
+async function accessToken({
+  baseUrl,
+  client,
+  secret,
+}: ReturnType<typeof paypalConfiguration>) {
+  if (
+    oauth?.baseUrl === baseUrl &&
+    oauth.client === client &&
+    oauth.expires > Date.now()
+  ) {
+    return oauth.token
+  }
+  const response = await fetch(`${baseUrl}/v1/oauth2/token`, {
     method: "POST",
     cache: "no-store",
     signal: AbortSignal.timeout(10000),
@@ -54,7 +85,8 @@ async function accessToken() {
     expires_in: number
   }
   oauth = {
-    key,
+    baseUrl,
+    client,
     token: data.access_token,
     expires: Date.now() + Math.max(0, data.expires_in - 60) * 1000,
   }
@@ -62,8 +94,9 @@ async function accessToken() {
 }
 
 async function call<T>(path: string, body?: unknown, requestId?: string) {
-  const access = await accessToken()
-  const response = await fetch(origin() + path, {
+  const config = paypalConfiguration()
+  const access = await accessToken(config)
+  const response = await fetch(config.baseUrl + path, {
     method: body === undefined ? "GET" : "POST",
     cache: "no-store",
     signal: AbortSignal.timeout(16000),

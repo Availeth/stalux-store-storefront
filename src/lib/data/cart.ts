@@ -64,7 +64,7 @@ export async function getOrSetCart(countryCode: string) {
     throw new Error(`Region not found for country code: ${countryCode}`)
   }
 
-  let cart = existingCart
+  let cart: Pick<HttpTypes.StoreCart, "id" | "region_id"> | null = existingCart
 
   if (!cart) {
     const locale = await getLocale()
@@ -430,7 +430,7 @@ export async function placeOrder(cartId?: string) {
         cartRes = await sdk.store.cart.complete(id, {}, headers)
         break
       } catch (error) {
-        // Medusa can report a conflict while another completion is in progress.
+        // Another payment completion can still be in progress.
         // Retry only that status, always using the same cart/payment session.
         // Completion returns the existing order if that cart already completed.
         if ((error as { status?: number })?.status !== 409 || attempt >= 3) {

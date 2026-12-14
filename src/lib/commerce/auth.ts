@@ -33,7 +33,8 @@ export async function authClient() {
 
 export function serviceClient() {
   const { url } = supabaseSettings()
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const key =
+    process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!key) throw new CommerceError("The storage service is unavailable", 503)
   return createClient(url, key, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -108,15 +109,35 @@ export async function staffSession() {
   )
 }
 
+export async function staffMfaSatisfied() {
+  if (
+    process.env.NODE_ENV === "development" &&
+    process.env.STALUX_LOCAL_SKIP_STAFF_MFA === "true" &&
+    [
+      process.env.NEXT_PUBLIC_BASE_URL,
+      process.env.NEXT_PUBLIC_SUPABASE_URL,
+      process.env.STALUX_DATABASE_URL,
+    ].every((value) =>
+      ["localhost", "127.0.0.1", "[::1]"].includes(
+        URL.parse(value ?? "")?.hostname ?? ""
+      )
+    )
+  ) {
+    return true
+  }
+
+  const { data } = await (
+    await authClient()
+  ).auth.mfa.getAuthenticatorAssuranceLevel()
+  return data?.currentLevel === "aal2"
+}
+
 export async function staffAccess(...roles: StaffRole[]) {
   const staff = await staffSession()
   if (!staff || (staff.role !== "admin" && !roles.includes(staff.role))) {
     throw new CommerceError("Staff access required", 403)
   }
-  const { data } = await (
-    await authClient()
-  ).auth.mfa.getAuthenticatorAssuranceLevel()
-  if (data?.currentLevel !== "aal2")
+  if (!(await staffMfaSatisfied()))
     throw new CommerceError("Complete staff MFA to continue", 403)
   return staff
 }

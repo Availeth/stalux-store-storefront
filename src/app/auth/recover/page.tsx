@@ -1,10 +1,8 @@
 import { authClient } from "@lib/commerce/auth"
-import { useStaluxCommerce } from "@lib/commerce/mode"
-import { notFound, redirect } from "next/navigation"
+import { redirect } from "next/navigation"
 
 async function recover(form: FormData) {
   "use server"
-  if (!useStaluxCommerce) notFound()
   const email = String(form.get("email") ?? "").trim()
   const host = process.env.NEXT_PUBLIC_BASE_URL
   if (host)
@@ -25,7 +23,6 @@ export default async function Recovery({
 }: {
   searchParams: Promise<{ sent?: string; retry?: string }>
 }) {
-  if (!useStaluxCommerce) notFound()
   const { sent, retry } = await searchParams
   return (
     <main className="mx-auto max-w-md px-6 py-20">

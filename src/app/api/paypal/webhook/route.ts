@@ -1,10 +1,8 @@
-import { useStaluxCommerce } from "@lib/commerce/mode"
 import { verifyPayPalEvent, PayPalRefund } from "@lib/commerce/paypal"
 import { reconcilePayPalOrder } from "@lib/commerce/payment"
 import { reconcileRefund, reverseCapture } from "@lib/commerce/orders"
 
 export async function POST(request: Request) {
-  if (!useStaluxCommerce) return new Response(null, { status: 404 })
   const event = await request.json().catch(() => null)
   if (
     !event ||

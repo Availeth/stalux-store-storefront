@@ -39,12 +39,13 @@ export type Quote = {
   cents: number
 }
 
-function asShippoAddress(address: Address) {
+function asShippoAddress(address: Address, fallbackName?: string | null) {
   return {
     name:
       [address.first_name, address.last_name].filter(Boolean).join(" ") ||
       address.name ||
-      address.company,
+      address.company ||
+      fallbackName,
     company: address.company,
     street1: address.address_1,
     street2: address.address_2,
@@ -80,7 +81,11 @@ type Rate = {
   servicelevel?: { name?: string }
 }
 
-async function rateFor(origin: Address, destination: Address, parcel: Parcel) {
+async function rateFor(
+  origin: ReturnType<typeof asShippoAddress>,
+  destination: Address,
+  parcel: Parcel
+) {
   const token = process.env.SHIPPO_API_TOKEN
   if (!token)
     throw new CommerceError("Shipping quotes are temporarily unavailable", 503)
@@ -93,7 +98,7 @@ async function rateFor(origin: Address, destination: Address, parcel: Parcel) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      address_from: asShippoAddress(origin),
+      address_from: origin,
       address_to: asShippoAddress(destination),
       parcels: [
         {
@@ -146,13 +151,14 @@ export async function getRates(items: SourcedItem[], destination: Address) {
     result.push(
       ...(await Promise.all(
         items.slice(index, index + 5).map(async (item) => {
-          const { supplier_id, origin, parcel } = item
+          const { supplier_id, supplier_name, origin, parcel } = item
           if (!supplier_id || !origin || !validParcel(parcel))
             throw new CommerceError(
               `Shipping details are missing for ${item.product_title}`
             )
-          const key = JSON.stringify([origin, parcel])
-          const rate = quotes.get(key) ?? rateFor(origin, destination, parcel)
+          const sender = asShippoAddress(origin, supplier_name)
+          const key = JSON.stringify([sender, parcel])
+          const rate = quotes.get(key) ?? rateFor(sender, destination, parcel)
           quotes.set(key, rate)
           return {
             itemId: item.id,

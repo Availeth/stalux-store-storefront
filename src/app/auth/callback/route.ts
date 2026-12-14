@@ -1,11 +1,9 @@
 import { authClient } from "@lib/commerce/auth"
-import { useStaluxCommerce } from "@lib/commerce/mode"
 import { transferCart } from "@lib/data/customer"
 import { NextResponse } from "next/server"
 import type { EmailOtpType } from "@supabase/supabase-js"
 
 export async function GET(request: Request) {
-  if (!useStaluxCommerce) return new Response(null, { status: 404 })
   const url = new URL(request.url)
   const code = url.searchParams.get("code")
   const token_hash = url.searchParams.get("token_hash")

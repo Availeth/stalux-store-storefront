@@ -1,5 +1,4 @@
 import { timingSafeEqual } from "node:crypto"
-import { useStaluxCommerce } from "@lib/commerce/mode"
 import { deliverNotifications } from "@lib/commerce/notifications"
 import { recoverRefunds } from "@lib/commerce/orders"
 import { recoverPayments } from "@lib/commerce/payment"
@@ -7,7 +6,6 @@ import { recoverPayments } from "@lib/commerce/payment"
 export const maxDuration = 60
 
 export async function GET(request: Request) {
-  if (!useStaluxCommerce) return new Response(null, { status: 404 })
   const secret = process.env.CRON_SECRET
   if (!secret) return new Response(null, { status: 503 })
   const expected = Buffer.from(`Bearer ${secret}`)

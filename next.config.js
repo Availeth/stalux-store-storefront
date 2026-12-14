@@ -1,12 +1,6 @@
-const checkEnvVariables = require("./check-env-variables")
-
-checkEnvVariables()
-
-/**
- * Medusa Cloud-related environment variables
- */
-const S3_HOSTNAME = process.env.MEDUSA_CLOUD_S3_HOSTNAME
-const S3_PATHNAME = process.env.MEDUSA_CLOUD_S3_PATHNAME
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL)
+  : null
 
 /**
  * @type {import('next').NextConfig}
@@ -14,21 +8,6 @@ const S3_PATHNAME = process.env.MEDUSA_CLOUD_S3_PATHNAME
 const nextConfig = {
   reactStrictMode: true,
   experimental: { serverActions: { bodySizeLimit: "5mb" } },
-  async redirects() {
-    if (process.env.STALUX_COMMERCE === "postgres") return []
-    return [
-      {
-        source: "/admin",
-        destination: "https://stalux-store.onrender.com/app/login",
-        permanent: false,
-      },
-    ]
-  },
-  logging: {
-    fetches: {
-      fullUrl: process.env.STALUX_COMMERCE !== "postgres",
-    },
-  },
   eslint: {
     ignoreDuringBuilds: true,
   },
@@ -57,18 +36,13 @@ const nextConfig = {
         protocol: "https",
         hostname: "gynuapdbqgvqkdcorxbt.supabase.co",
       },
-      ...(process.env.NEXT_PUBLIC_SUPABASE_URL
-        ? [{ protocol: new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).protocol.slice(0, -1),
-            hostname: new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).hostname,
-            port: new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).port,
-            pathname: "/storage/v1/object/public/catalog-media/**" }]
-        : []),
-      ...(S3_HOSTNAME && S3_PATHNAME
+      ...(supabaseUrl
         ? [
             {
-              protocol: "https",
-              hostname: S3_HOSTNAME,
-              pathname: S3_PATHNAME,
+              protocol: supabaseUrl.protocol.slice(0, -1),
+              hostname: supabaseUrl.hostname,
+              port: supabaseUrl.port,
+              pathname: "/storage/v1/object/public/catalog-media/**",
             },
           ]
         : []),

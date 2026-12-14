@@ -114,30 +114,25 @@ export function resolve(
   classification: Classification,
   override?: { id: string; assignment: Assignment }
 ) {
-  const category = categories.find(
-    ({ id }) => id === (classification.subcategoryId || classification.mainId)
-  )
   const categoryById = new Map(categories.map((item) => [item.id, item]))
   const assignmentFor = (item: Category) => {
     const saved =
       item.id === override?.id ? override.assignment : getAssignment(item)
     return { ...defaults(item), ...saved }
   }
-  const types = category ? assignmentFor(category).types ?? [] : []
-  let current = category
-  let template: Template | undefined
-  let missingTemplate = false
-  const seen = new Set<string>()
-  while (current && !seen.has(current.id)) {
-    seen.add(current.id)
-    const assignment = assignmentFor(current)
-    if (assignment.templateId) {
-      template = templates.find(({ id }) => id === assignment.templateId)
-      missingTemplate = !template
-      break
-    }
-    current = categoryById.get(current.parent_category_id ?? "")
-  }
+  const assignments = categoryPath(
+    classification.subcategoryId || classification.mainId,
+    categoryById
+  )
+    .reverse()
+    .map(assignmentFor)
+  const types =
+    assignments.find(({ types }) => types !== undefined)?.types ?? []
+  const templateId = assignments.find(
+    ({ templateId }) => templateId
+  )?.templateId
+  const template = templates.find(({ id }) => id === templateId)
+  const missingTemplate = Boolean(templateId && !template)
   const common = templates.find(({ id }) => id === commonId)
   const fields = new Map<string, Field>()
   for (const field of [

@@ -1,6 +1,7 @@
 "use client"
 
-import { useActionState, useState, type ReactNode } from "react"
+import Image from "next/image"
+import { useActionState, useEffect, useId, useState, type ReactNode } from "react"
 import { adminLogin, staffMfa, writeAdmin } from "./actions"
 import styles from "./admin.module.css"
 import {
@@ -13,19 +14,25 @@ import {
 } from "@lib/commerce/specifications/model"
 import { initialAssignment } from "@lib/commerce/specifications/defaults"
 import type { catalogEditor } from "@lib/commerce/catalog-admin"
+import {
+  PRODUCT_HANDLE_MAX_LENGTH,
+  productHandleFromTitle,
+} from "@lib/util/product-handle"
 
 export function Form({
   children,
   action,
   id,
+  onReset,
 }: {
   children: ReactNode
   action: string
   id?: string
+  onReset?: () => void
 }) {
   const [state, submit, pending] = useActionState(writeAdmin, {})
   return (
-    <form action={submit} className={styles.stack}>
+    <form action={submit} onReset={onReset} className={styles.stack}>
       <input type="hidden" name="action" value={action} />
       <input type="hidden" name="id" value={id ?? ""} />
       <fieldset disabled={pending} className={styles.stack}>
@@ -236,18 +243,61 @@ function SpecificationInput({
   )
 }
 
+function ProductPhoto({ url, alt }: { url: string; alt: string }) {
+  const [unavailable, setUnavailable] = useState(false)
+
+  return (
+    <div className={styles.productPhoto}>
+      {unavailable ? (
+        <span>Image unavailable</span>
+      ) : (
+        <Image
+          src={url}
+          alt={alt}
+          width={144}
+          height={144}
+          unoptimized
+          loading="lazy"
+          onError={() => setUnavailable(true)}
+        />
+      )}
+    </div>
+  )
+}
+
 type Editor = Awaited<ReturnType<typeof catalogEditor>>
 export function ProductEditor({ data }: { data: Editor }) {
   const { product, categories, templates, pinned, suppliers } = data
+  const [title, setTitle] = useState(product?.title ?? "")
+  const [customHandle, setCustomHandle] = useState<string>()
+  const suggestedHandle =
+    product?.handle ?? (title.trim() ? productHandleFromTitle(title) : "")
   const [category, setCategory] = useState(product?.category_id ?? "")
+  const categoryFieldId = useId()
   const [type, setType] = useState(product?.type_id ?? "")
   const [upgrade, setUpgrade] = useState(false)
   const [values, setValues] = useState(product?.spec_values ?? {})
   const [count, setCount] = useState(Math.max(1, data.items.length))
+  const [photoPreview, setPhotoPreview] = useState<string>()
+
+  useEffect(() => {
+    if (photoPreview) return () => URL.revokeObjectURL(photoPreview)
+  }, [photoPreview])
+
   const trail = categoryPath(
     category,
     new Map(categories.map((record) => [record.id, record]))
   )
+  const categoryLevels = [
+    categories.filter((record) => !record.parent_category_id),
+    ...trail.map(({ id }) =>
+      categories.filter((record) => record.parent_category_id === id)
+    ),
+  ]
+  if (categoryLevels.length === 1) categoryLevels.push([])
+  const breadcrumb = [...trail.map(({ name }) => name), title.trim()]
+    .filter(Boolean)
+    .join(" / ")
   const bound =
     !upgrade &&
     product?.published &&
@@ -290,25 +340,48 @@ export function ProductEditor({ data }: { data: Editor }) {
   )
   const items = Array.from({ length: count }, (_, index) => data.items[index])
   return (
-    <Form action="product" id={product?.id}>
+    <Form
+      action="product"
+      id={product?.id}
+      onReset={() => setPhotoPreview(undefined)}
+    >
       <input type="hidden" name="spec_values" value={JSON.stringify(values)} />
       <input type="hidden" name="itemCount" value={count} />
       <input type="hidden" name="revision" value={product?.revision ?? 0} />
+      <input type="hidden" name="category" value={category} />
       <div className={styles.panel}>
         <h2>Product details</h2>
         <div className={styles.grid}>
-          <Input
-            label="Product title"
-            name="title"
-            initial={product?.title}
-            required
-          />
-          <Input
-            label="URL handle"
-            name="handle"
-            initial={product?.handle}
-            required
-          />
+          <label>
+            Product title
+            <input
+              name="title"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              required
+            />
+          </label>
+          <div>
+            <label>
+              URL handle
+              <input
+                name={customHandle ? "handle" : undefined}
+                value={customHandle ?? suggestedHandle}
+                onChange={(event) => setCustomHandle(event.target.value)}
+                onBlur={() => {
+                  if (customHandle === "") setCustomHandle(undefined)
+                }}
+                maxLength={PRODUCT_HANDLE_MAX_LENGTH}
+                pattern={customHandle ? "[a-z0-9][a-z0-9\\-]*" : undefined}
+                aria-describedby={!product ? "product-handle-help" : undefined}
+              />
+            </label>
+            {!product && (
+              <small id="product-handle-help">
+                Generated from the product title. You can edit it.
+              </small>
+            )}
+          </div>
           <Input
             label="Manufacturer"
             name="manufacturer"
@@ -319,51 +392,6 @@ export function ProductEditor({ data }: { data: Editor }) {
             name="subtitle"
             initial={product?.display.subtitle}
           />
-          <label>
-            Primary category
-            <select
-              name="category"
-              value={category}
-              onChange={(event) => {
-                setCategory(event.target.value)
-                setType("")
-              }}
-            >
-              <option value="">Choose a category</option>
-              {categories
-                .filter(
-                  (record) =>
-                    !categories.some(
-                      (child) => child.parent_category_id === record.id
-                    )
-                )
-                .map((record) => (
-                  <option value={record.id} key={record.id}>
-                    {categoryPath(
-                      record.id,
-                      new Map(categories.map((c) => [c.id, c]))
-                    )
-                      .map((c) => c.name)
-                      .join(" / ")}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label>
-            Product type
-            <select
-              name="type"
-              value={type}
-              onChange={(event) => setType(event.target.value)}
-            >
-              <option value="">Unspecified</option>
-              {effective.types.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
           <label>
             Description
             <textarea
@@ -382,9 +410,98 @@ export function ProductEditor({ data }: { data: Editor }) {
               type="file"
               name="photo"
               accept="image/jpeg,image/png,image/webp,image/avif"
+              onChange={(event) => {
+                const photo = event.currentTarget.files?.[0]
+                setPhotoPreview(photo ? URL.createObjectURL(photo) : undefined)
+              }}
             />
           </label>
         </div>
+        {(photos.length > 0 || photoPreview) && (
+          <ul className={styles.productPhotos} aria-label="Product photos">
+            {photoPreview && (
+              <li key={photoPreview}>
+                <ProductPhoto url={photoPreview} alt="Selected product photo" />
+                <span>Selected for upload</span>
+              </li>
+            )}
+            {photos.map((url, index) => (
+              <li key={url}>
+                <ProductPhoto url={url} alt={`Product photo ${index + 1}`} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className={styles.panel}>
+        <h2>Product classification</h2>
+        <div className={styles.grid}>
+          {categoryLevels.map((options, level) => {
+            if (level > 1 && options.length === 0) return null
+            const parent = trail[level - 1]
+            const label =
+              level === 0
+                ? "Category"
+                : level === 1
+                ? "Subcategory"
+                : `Subcategory level ${level + 1}`
+            const prompt =
+              level === 0
+                ? "Choose a category"
+                : !parent
+                ? "Choose a category first"
+                : options.length
+                ? "Choose a subcategory"
+                : "No subcategories"
+            const id = `${categoryFieldId}-${level}`
+            return (
+              <div className={styles.field} key={level}>
+                <label htmlFor={id}>{label}</label>
+                <select
+                  id={id}
+                  value={trail[level]?.id ?? ""}
+                  disabled={options.length === 0}
+                  onChange={(event) => {
+                    setCategory(event.target.value || parent?.id || "")
+                    setType("")
+                  }}
+                >
+                  <option value="">{prompt}</option>
+                  {options.map(({ id, name, visible }) => (
+                    <option value={id} key={id}>
+                      {name}
+                      {visible ? "" : " (hidden)"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )
+          })}
+          <label>
+            Product type
+            <select
+              name="type"
+              value={type}
+              onChange={(event) => setType(event.target.value)}
+            >
+              <option value="">Unspecified</option>
+              {effective.types.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {trail.length > 0 && (
+          <p
+            className={styles.detail}
+            aria-label="Storefront breadcrumb preview"
+            role="status"
+          >
+            {breadcrumb}
+          </p>
+        )}
       </div>
       <div className={styles.panel}>
         <h2>Technical specifications</h2>

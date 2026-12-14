@@ -1,13 +1,24 @@
+import { PlusMini } from "@medusajs/icons"
 import Link from "next/link"
 import { randomUUID } from "node:crypto"
-import { notFound } from "next/navigation"
-import { authClient, staffSession } from "@lib/commerce/auth"
+import { authClient, staffMfaSatisfied, staffSession } from "@lib/commerce/auth"
 import { catalogEditor, catalogSettings } from "@lib/commerce/catalog-admin"
 import { one, requireRecord, rows } from "@lib/commerce/db"
-import { useStaluxCommerce } from "@lib/commerce/mode"
 import { readPurchaseOrder, type Order } from "@lib/commerce/orders"
 import type { Address } from "@lib/commerce/shippo"
-import { adminLogout } from "./actions"
+import { getCategoryPath } from "@lib/util/catalog-categories"
+import {
+  AdminGate,
+  AdminShell,
+  adminLink as link,
+  adminNavigation,
+  money,
+  PageHeading,
+  pretty,
+  StatusBadge,
+  type AdminSection,
+} from "./admin-ui"
+import { Dashboard } from "./dashboard"
 import {
   Form,
   Input,
@@ -18,25 +29,31 @@ import {
 } from "./forms"
 import styles from "./admin.module.css"
 
-const money = (cents: number | string) =>
-  (Number(cents) / 100).toLocaleString("en-US", {
-    style: "currency",
-    currency: "USD",
-  })
-const link = (section: string, id?: string) =>
-  `/admin?section=${section}${id ? "&id=" + encodeURIComponent(id) : ""}`
-const pretty = (status: string) => status.replaceAll("_", " ")
-
-async function Products({ id, offset }: { id?: string; offset: number }) {
-  if (id)
+async function Products({
+  id,
+  offset,
+  query,
+}: {
+  id?: string
+  offset: number
+  query: string
+}) {
+  if (id) {
+    const data = await catalogEditor(id === "new" ? undefined : id)
     return (
       <>
-        <h1>{id === "new" ? "New product" : "Edit product"}</h1>
+        <PageHeading
+          title={
+            id === "new" ? "New product" : data.product?.title ?? "Edit product"
+          }
+        />
         <ProductEditor
-          data={await catalogEditor(id === "new" ? undefined : id)}
+          key={`${id}:${data.product?.revision ?? 0}`}
+          data={data}
         />
       </>
     )
+  }
   const products = await rows<{
     id: string
     title: string
@@ -48,18 +65,46 @@ async function Products({ id, offset }: { id?: string; offset: number }) {
     select p.id,p.title,p.manufacturer,p.published,
       coalesce((select sum(greatest(i.confirmed_quantity-i.reserved_quantity,0))
         from commerce.items i where i.product_id=p.id and i.active and i.confirmed_until>now()),0) available
-    from commerce.products p order by p.updated_at desc,p.id limit 101 offset $1`,
-    [offset]
+    from commerce.products p
+    where ($1::text is null
+      or strpos(lower(p.title), lower($1)) > 0
+      or strpos(lower(p.manufacturer), lower($1)) > 0
+      or strpos(lower(p.handle), lower($1)) > 0
+      or exists (
+        select 1 from commerce.items i
+        where i.product_id=p.id and i.active and strpos(lower(i.part_number), lower($1)) > 0
+      ))
+    order by p.updated_at desc,p.id limit 101 offset $2`,
+    [query || null, offset]
   )
   return (
     <>
-      <div className={styles.row}>
-        <h1>Products</h1>
+      <PageHeading title="Products">
         <Link className={styles.button} href={link("products", "new")}>
-          New product
+          <PlusMini aria-hidden="true" /> New product
         </Link>
-      </div>
+      </PageHeading>
       <div className={styles.panel}>
+        <form
+          action="/admin"
+          method="get"
+          role="search"
+          aria-label="Products"
+          className={styles.productSearch}
+        >
+          <input type="hidden" name="section" value="products" />
+          <input
+            key={query}
+            type="search"
+            name="q"
+            aria-label="Search products"
+            placeholder="Search products"
+            defaultValue={query}
+            maxLength={200}
+          />
+          <button type="submit">Search</button>
+          {query && <Link href={link("products")}>Clear search</Link>}
+        </form>
         {products.length ? (
           <div className={styles.tableWrapper}>
             <table className={styles.table}>
@@ -68,7 +113,7 @@ async function Products({ id, offset }: { id?: string; offset: number }) {
                   <th>Product</th>
                   <th>Manufacturer</th>
                   <th>Publication</th>
-                  <th>Confirmed units</th>
+                  <th className={styles.numeric}>Confirmed units</th>
                 </tr>
               </thead>
               <tbody>
@@ -80,13 +125,19 @@ async function Products({ id, offset }: { id?: string; offset: number }) {
                       </Link>
                     </td>
                     <td>{product.manufacturer || "—"}</td>
-                    <td>{product.published ? "Published" : "Draft"}</td>
-                    <td>{product.available}</td>
+                    <td>
+                      <StatusBadge
+                        status={product.published ? "published" : "draft"}
+                      />
+                    </td>
+                    <td className={styles.numeric}>{product.available}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+        ) : query ? (
+          <p>No matching products.</p>
         ) : (
           <p>
             No products yet. Create a product or import the existing catalog.
@@ -96,6 +147,7 @@ async function Products({ id, offset }: { id?: string; offset: number }) {
           section="products"
           offset={offset}
           hasNext={products.length > 100}
+          query={query}
         />
       </div>
     </>
@@ -106,31 +158,40 @@ function Pagination({
   section,
   offset,
   hasNext,
+  query,
 }: {
-  section: string
+  section: AdminSection
   offset: number
   hasNext: boolean
+  query?: string
 }) {
+  if (offset === 0 && !hasNext) return null
+  const filters = query ? `&q=${encodeURIComponent(query)}` : ""
+  const pageLink = (start: number) => `${link(section)}&offset=${start}${filters}`
   return (
-    <div className={styles.row}>
+    <nav aria-label="Pagination" className={styles.pagination}>
       {offset > 0 && (
-        <Link href={`${link(section)}&offset=${Math.max(0, offset - 100)}`}>
+        <Link href={pageLink(Math.max(0, offset - 100))}>
           Previous page
         </Link>
       )}
       {hasNext && (
-        <Link href={`${link(section)}&offset=${offset + 100}`}>Next page</Link>
+        <Link href={pageLink(offset + 100)}>Next page</Link>
       )}
-    </div>
+    </nav>
   )
 }
 
 async function Categories({ id }: { id?: string }) {
   const { categories, templates } = await catalogSettings()
   const current = categories.find((category) => category.id === id)
+  const categoryPaths = categories.map((category) => ({
+    ...category,
+    path: getCategoryPath(categories, category.id),
+  }))
   return (
     <>
-      <h1>Categories</h1>
+      <PageHeading title="Categories" />
       <div className={styles.panel}>
         <Form action="category" id={current?.id} key={id}>
           <h2>{current ? `Edit ${current.name}` : "New category"}</h2>
@@ -160,11 +221,13 @@ async function Categories({ id }: { id?: string }) {
                 defaultValue={current?.parent_category_id ?? ""}
               >
                 <option value="">Top level</option>
-                {categories
-                  .filter((category) => category.id !== id)
+                {categoryPaths
+                  .filter(
+                    ({ path }) => !path.some((category) => category.id === id)
+                  )
                   .map((category) => (
                     <option value={category.id} key={category.id}>
-                      {category.name}
+                      {category.path.map(({ name }) => name).join(" / ")}
                     </option>
                   ))}
               </select>
@@ -236,7 +299,11 @@ async function Categories({ id }: { id?: string }) {
                       (parent) => parent.id === category.parent_category_id
                     )?.name ?? "—"}
                   </td>
-                  <td>{category.visible ? "Visible" : "Hidden"}</td>
+                  <td>
+                    <StatusBadge
+                      status={category.visible ? "visible" : "hidden"}
+                    />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -252,16 +319,25 @@ async function Templates({ id }: { id?: string }) {
   const template = templates.find((template) => template.id === id)
   return (
     <>
-      <h1>Specification templates</h1>
+      <PageHeading
+        title={
+          id === "new"
+            ? "New template"
+            : template?.name ?? "Specification templates"
+        }
+      >
+        {!id && (
+          <Link className={styles.button} href={link("templates", "new")}>
+            <PlusMini aria-hidden="true" /> New template
+          </Link>
+        )}
+      </PageHeading>
       {id ? (
         <div className={styles.panel}>
           <TemplateEditor initial={template} key={id} />
         </div>
       ) : (
         <div className={styles.panel}>
-          <Link className={styles.button} href={link("templates", "new")}>
-            New template
-          </Link>
           <div className={styles.tableWrapper}>
             <table className={styles.table}>
               <thead>
@@ -302,17 +378,13 @@ async function Suppliers({ id }: { id?: string }) {
   const supplier = suppliers.find((entry) => entry.id === id)
   return (
     <>
-      <h1>Suppliers</h1>
+      <PageHeading title="Suppliers" />
       <div className={styles.panel}>
         <Form action="supplier" id={supplier?.id} key={id}>
           <h2>{supplier ? `Edit ${supplier.name}` : "New supplier"}</h2>
+          <p>Street, city, state, and ZIP code are required.</p>
           <div className={styles.grid}>
-            <Input
-              label="Supplier name"
-              name="name"
-              initial={supplier?.name}
-              required
-            />
+            <Input label="Supplier name" name="name" initial={supplier?.name} />
             <Input
               label="Ordering email"
               name="email"
@@ -336,8 +408,6 @@ async function Suppliers({ id }: { id?: string }) {
                 name={field}
                 initial={supplier?.origin[field]}
                 required={[
-                  "first_name",
-                  "last_name",
                   "address_1",
                   "city",
                   "province",
@@ -400,7 +470,7 @@ async function PurchaseOrders({ id, offset }: { id?: string; offset: number }) {
   )
   return (
     <>
-      <h1>Supplier purchase orders</h1>
+      <PageHeading title="Supplier purchase orders" />
       <div className={styles.panel}>
         {orders.length ? (
           <div className={styles.tableWrapper}>
@@ -423,7 +493,7 @@ async function PurchaseOrders({ id, offset }: { id?: string; offset: number }) {
                     </td>
                     <td>{order.name}</td>
                     <td>
-                      {pretty(order.status)}
+                      <StatusBadge status={order.status} />
                       {order.declined ? " · Items declined" : ""}
                     </td>
                     <td>{order.external_reference ?? "—"}</td>
@@ -466,10 +536,11 @@ async function PurchaseOrderDetail({ id }: { id: string }) {
   })
   return (
     <>
-      <h1>
-        {String(order.supplier_snapshot.name ?? "Supplier")} · Order #
-        {orderRecord.display_id}
-      </h1>
+      <PageHeading
+        title={`${String(
+          order.supplier_snapshot.name ?? "Supplier"
+        )} · Order #${orderRecord.display_id}`}
+      />
       <div className={styles.panel}>
         <h2>
           {pretty(order.status)}
@@ -610,10 +681,14 @@ function RefundPanel({
   return (
     <div className={styles.panel}>
       <h2>Customer refunds</h2>
-      <p>
-        Captured {money(orderRecord.total_cents)} · Available to refund{" "}
-        {money(refundBalance)}
-      </p>
+      {orderRecord.status === "unpaid" ? (
+        <p>Awaiting payment</p>
+      ) : (
+        <p>
+          Captured {money(orderRecord.total_cents)} · Available to refund{" "}
+          {money(refundBalance)}
+        </p>
+      )}
       {refunds.map((refund) => (
         <div key={refund.id} className={styles.row}>
           <p>
@@ -665,7 +740,7 @@ async function Orders({ id, offset }: { id?: string; offset: number }) {
     const order = requireRecord(orderRecord, "Order")
     return (
       <>
-        <h1>Order #{order.display_id}</h1>
+        <PageHeading title={`Order #${order.display_id}`} />
         <div className={styles.panel}>
           <h2>Payment and fulfillment</h2>
           <p>
@@ -681,8 +756,9 @@ async function Orders({ id, offset }: { id?: string; offset: number }) {
           )}
           {"legacy" in order.snapshot && (
             <p>
-              Imported from Medusa. Verify the supplier's open shipments against
-              the legacy order before placing a replacement purchase order.
+              Imported from Medusa. Verify the supplier&apos;s open shipments
+              against the legacy order before placing a replacement purchase
+              order.
             </p>
           )}
           {purchaseOrders.length > 0 && (
@@ -712,7 +788,7 @@ async function Orders({ id, offset }: { id?: string; offset: number }) {
   )
   return (
     <>
-      <h1>Customer orders</h1>
+      <PageHeading title="Customer orders" />
       <div className={styles.panel}>
         {orders.length ? (
           <div className={styles.tableWrapper}>
@@ -722,7 +798,7 @@ async function Orders({ id, offset }: { id?: string; offset: number }) {
                   <th>Order</th>
                   <th>Customer</th>
                   <th>Payment</th>
-                  <th>Total</th>
+                  <th className={styles.numeric}>Total</th>
                 </tr>
               </thead>
               <tbody>
@@ -734,8 +810,12 @@ async function Orders({ id, offset }: { id?: string; offset: number }) {
                       </Link>
                     </td>
                     <td>{order.email}</td>
-                    <td>{pretty(order.status)}</td>
-                    <td>{money(order.total_cents)}</td>
+                    <td>
+                      <StatusBadge status={order.status} />
+                    </td>
+                    <td className={styles.numeric}>
+                      {money(order.total_cents)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -765,7 +845,7 @@ async function Settings() {
   ])
   return (
     <>
-      <h1>Store settings</h1>
+      <PageHeading title="Store settings" />
       <div className={styles.panel}>
         <h2>US checkout tax rules</h2>
         {taxes.length > 0 && (
@@ -857,50 +937,47 @@ export default async function Admin({
     id?: string
     offset?: string
     saved?: string
+    q?: string | string[]
   }>
 }) {
-  if (!useStaluxCommerce) notFound()
   const staff = await staffSession()
   if (!staff)
     return (
-      <div className={styles.shell}>
-        <header className={styles.header}>
-          <span className={styles.wordmark}>Stalux Admin</span>
-        </header>
-        <main className={styles.main}>
-          <h1>Staff sign-in</h1>
-          <div className={styles.panel}>
-            <LoginForm />
-          </div>
-        </main>
-      </div>
+      <AdminGate
+        title="Staff sign-in"
+        description="Sign in to manage the Stalux store."
+      >
+        <LoginForm />
+      </AdminGate>
     )
-  const auth = (await authClient()).auth
-  const { data } = await auth.mfa.getAuthenticatorAssuranceLevel()
-  const { section, id, saved, offset } = await searchParams
+  if (!(await staffMfaSatisfied())) {
+    const factor = (await (await authClient()).auth.mfa.listFactors()).data
+      ?.totp[0]?.id
+    return (
+      <AdminGate
+        title="Two-step verification"
+        description={
+          factor
+            ? "Enter the six-digit code from your authenticator app."
+            : "Set up an authenticator app to access the store admin."
+        }
+        signedIn
+      >
+        <MfaForm factor={factor} />
+      </AdminGate>
+    )
+  }
+
+  const { section, id, saved, offset, q } = await searchParams
+  const query =
+    (Array.isArray(q) ? q[0] : q)?.replaceAll("\0", "").trim().slice(0, 200) ?? ""
   const start = Number(offset)
   const pageOffset =
     Number.isSafeInteger(start) && start > 0 ? Math.min(start, 1000000) : 0
-  const items = [
-    ...(staff.role !== "operations"
-      ? [
-          ["products", "Products"],
-          ["categories", "Categories"],
-          ["templates", "Templates"],
-        ]
-      : []),
-    ["suppliers", "Suppliers"],
-    ...(staff.role !== "catalog"
-      ? [
-          ["orders", "Customer orders"],
-          ["purchase-orders", "Purchase orders"],
-        ]
-      : []),
-    ...(staff.role === "admin" ? [["settings", "Settings"]] : []),
-  ]
-  const current =
-    section ?? (staff.role === "operations" ? "purchase-orders" : "products")
-  const Section = {
+  const current = adminNavigation(staff.role)
+    .flatMap(({ sections }) => sections)
+    .find((key) => key === (section ?? "overview"))
+  const sections = {
     products: Products,
     categories: Categories,
     templates: Templates,
@@ -908,57 +985,29 @@ export default async function Admin({
     orders: Orders,
     "purchase-orders": PurchaseOrders,
     settings: Settings,
-  }[current]
-  const factor =
-    data?.currentLevel === "aal2"
-      ? undefined
-      : (await auth.mfa.listFactors()).data?.totp[0]?.id
+  }
+  const Section =
+    current && current !== "overview" ? sections[current] : undefined
+  const detail =
+    current && current !== "overview" && id
+      ? id === "new"
+        ? "New"
+        : "Details"
+      : undefined
   return (
-    <div className={styles.shell}>
-      <header className={styles.header}>
-        <Link className={styles.wordmark} href="/admin">
-          Stalux Admin
-        </Link>
-        <form action={adminLogout}>
-          <button>Sign out</button>
-        </form>
-      </header>
-      {data?.currentLevel === "aal2" && (
-        <nav className={styles.nav} aria-label="Admin sections">
-          {items.map(([key, label]) => (
-            <Link
-              key={key}
-              aria-current={key === current ? "page" : undefined}
-              href={link(key)}
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
+    <AdminShell role={staff.role} current={current} detail={detail}>
+      {saved && (
+        <div role="status" className={styles.success}>
+          Saved
+        </div>
       )}
-      <main className={styles.main}>
-        {data?.currentLevel !== "aal2" ? (
-          <>
-            <h1>Two-step verification</h1>
-            <div className={styles.panel}>
-              <MfaForm factor={factor} />
-            </div>
-          </>
-        ) : (
-          <>
-            {saved && (
-              <div role="status" className={styles.success}>
-                Saved
-              </div>
-            )}
-            {items.some(([key]) => key === current) && Section ? (
-              <Section id={id} offset={pageOffset} />
-            ) : (
-              <h1>Page unavailable</h1>
-            )}
-          </>
-        )}
-      </main>
-    </div>
+      {current === "overview" ? (
+        <Dashboard role={staff.role} />
+      ) : Section ? (
+        <Section id={id} offset={pageOffset} query={query} />
+      ) : (
+        <PageHeading title="Page unavailable" />
+      )}
+    </AdminShell>
   )
 }

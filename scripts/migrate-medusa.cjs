@@ -682,8 +682,9 @@ async function applyImport(db, exported, imported, report) {
         }
       }
     }
-    await db.query(`select setval('commerce.order_number',
-      greatest((select last_value from commerce.order_number),coalesce((select max(display_id) from commerce.orders),1)),true)`)
+    if (exported.orders?.length)
+      await db.query(`select setval('commerce.order_number',
+        greatest((select last_value from commerce.order_number),coalesce((select max(display_id) from commerce.orders),1)),true)`)
     await db.query("commit")
   } catch (error) {
     await db.query("rollback")

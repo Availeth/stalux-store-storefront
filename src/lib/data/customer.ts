@@ -1,7 +1,6 @@
 "use server"
 
 import { sdk } from "@lib/config"
-import { useStaluxCommerce } from "@lib/commerce/mode"
 import { authClient } from "@lib/commerce/auth"
 import medusaError from "@lib/util/medusa-error"
 import { HttpTypes } from "@medusajs/types"
@@ -14,7 +13,6 @@ import {
   getCartId,
   removeAuthToken,
   removeCartId,
-  setAuthToken,
 } from "./cookies"
 
 export const retrieveCustomer =
@@ -63,95 +61,36 @@ export const updateCustomer = async (body: HttpTypes.StoreUpdateCustomer) => {
 
 export async function signup(_currentState: unknown, formData: FormData) {
   const password = formData.get("password") as string
-  const customerForm = {
-    email: formData.get("email") as string,
+  const email = formData.get("email") as string
+  const profile = {
     first_name: formData.get("first_name") as string,
     last_name: formData.get("last_name") as string,
     phone: formData.get("phone") as string,
   }
-
-  if (useStaluxCommerce) {
-    const { email,...profile } = customerForm
-    const redirectUrl = process.env.NEXT_PUBLIC_BASE_URL
-    const { data,error } = await (await authClient()).auth.signUp({
-      email,password,options:{ data:profile,
-        emailRedirectTo:redirectUrl ? new URL("/auth/callback",redirectUrl).href : undefined },
-    })
-    if (error) return error.message
-    if (!data.session) return "Check your email to confirm your account."
-    await transferCart()
-    return
-  }
-
-  try {
-    const token = await sdk.auth.register("customer", "emailpass", {
-      email: customerForm.email,
-      password: password,
-    })
-
-    await setAuthToken(token as string)
-
-    const headers = {
-      ...(await getAuthHeaders()),
-    }
-
-    const { customer: createdCustomer } = await sdk.store.customer.create(
-      customerForm,
-      {},
-      headers
-    )
-
-    const loginToken = await sdk.auth.login("customer", "emailpass", {
-      email: customerForm.email,
-      password,
-    })
-
-    await setAuthToken(loginToken as string)
-
-    const customerCacheTag = await getCacheTag("customers")
-    revalidateTag(customerCacheTag)
-
-    await transferCart()
-
-    return createdCustomer
-  } catch (error: any) {
-    return error.toString()
-  }
+  const origin = process.env.NEXT_PUBLIC_BASE_URL
+  const { data, error } = await (await authClient()).auth.signUp({
+    email,
+    password,
+    options: {
+      data: profile,
+      emailRedirectTo: origin ? new URL("/auth/callback", origin).href : undefined,
+    },
+  })
+  if (error) return error.message
+  if (!data.session) return "Check your email to confirm your account."
+  await transferCart()
 }
 
 export async function login(_currentState: unknown, formData: FormData) {
   const email = formData.get("email") as string
   const password = formData.get("password") as string
-
-  if (useStaluxCommerce) {
-    const { error } = await (await authClient()).auth.signInWithPassword({email,password})
-    if (error) return "Unable to sign in. Check your details or recover your account."
-    await transferCart()
-    return
-  }
-
-  try {
-    await sdk.auth
-      .login("customer", "emailpass", { email, password })
-      .then(async (token) => {
-        await setAuthToken(token as string)
-        const customerCacheTag = await getCacheTag("customers")
-        revalidateTag(customerCacheTag)
-      })
-  } catch (error: any) {
-    return error.toString()
-  }
-
-  try {
-    await transferCart()
-  } catch (error: any) {
-    return error.toString()
-  }
+  const { error } = await (await authClient()).auth.signInWithPassword({ email, password })
+  if (error) return "Unable to sign in. Check your details or recover your account."
+  await transferCart()
 }
 
 export async function signout(countryCode: string) {
-  if (useStaluxCommerce) await (await authClient()).auth.signOut()
-  else await sdk.auth.logout()
+  await (await authClient()).auth.signOut()
 
   await removeAuthToken()
 

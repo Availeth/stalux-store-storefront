@@ -326,10 +326,16 @@ export async function releasePayment(id: string, db: Connection) {
   ])
 }
 
-export function validateAddress(address: Address | null) {
+export function validateAddress(
+  address: Address | null,
+  options?: Parameters<typeof shippingAddressError>[1]
+) {
   if (!address || address.country_code?.toLowerCase() !== "us")
     throw new CommerceError("Enter a complete US shipping address")
-  const invalid = shippingAddressError({ ...address, country_code: "us" })
+  const invalid = shippingAddressError(
+    { ...address, country_code: "us" },
+    options
+  )
   if (invalid) throw new CommerceError(invalid)
   return address
 }

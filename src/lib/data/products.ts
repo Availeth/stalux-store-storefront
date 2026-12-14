@@ -1,13 +1,8 @@
 "use server"
 
 import { sdk } from "@lib/config"
-import { useStaluxCommerce } from "@lib/commerce/mode"
 import { catalogProducts } from "@lib/commerce/catalog"
-import { sortProducts } from "@lib/util/sort-products"
-import {
-  CatalogFilters,
-  productMatchesCatalogFilters,
-} from "@lib/util/catalog-filters"
+import { CatalogFilters } from "@lib/util/catalog-filters"
 import { HttpTypes } from "@medusajs/types"
 import { SortOptions } from "@modules/store/components/refinement-list/sort-products"
 import { getAuthHeaders, getCacheOptions } from "./cookies"
@@ -116,57 +111,17 @@ export const listProductsWithSort = async ({
   const limit = queryParams?.limit || 12
 
   const currentPage = Math.max(1, page)
-  if (useStaluxCommerce) {
-    const offset = (currentPage - 1) * limit
-    const response = await catalogProducts({ ...queryParams,...filters,order:sortBy,limit,offset })
-    return { response,nextPage:response.count>offset+limit ? currentPage+1 : null,queryParams }
-  }
-  const hasLocalFilters = Boolean(
-    filters?.voltage || filters?.ip || filters?.inStock
-  )
-  if (sortBy === "created_at" && !hasLocalFilters) {
-    return listProducts({
-      pageParam: currentPage,
-      queryParams: { ...queryParams, order: "-created_at" },
-      countryCode,
-    })
-  }
-
-  const products: HttpTypes.StoreProduct[] = []
-  let batchPage = 1
-  let nextBatch: number | null = 1
-
-  while (nextBatch !== null) {
-    const batch = await listProducts({
-      pageParam: batchPage,
-      queryParams: { ...queryParams, limit: 100 },
-      countryCode,
-    })
-    products.push(...batch.response.products)
-    nextBatch = batch.response.products.length ? batch.nextPage : null
-    batchPage += 1
-  }
-
-  const matchingProducts = filters
-    ? products.filter((product) =>
-        productMatchesCatalogFilters(product, filters)
-      )
-    : products
-  const count = matchingProducts.length
-  const sortedProducts = sortProducts(matchingProducts, sortBy)
-
-  const pageParam = (currentPage - 1) * limit
-
-  const nextPage = count > pageParam + limit ? currentPage + 1 : null
-
-  const paginatedProducts = sortedProducts.slice(pageParam, pageParam + limit)
-
+  const offset = (currentPage - 1) * limit
+  const response = await catalogProducts({
+    ...queryParams,
+    ...filters,
+    order: sortBy,
+    limit,
+    offset,
+  })
   return {
-    response: {
-      products: paginatedProducts,
-      count,
-    },
-    nextPage,
+    response,
+    nextPage: response.count > offset + limit ? currentPage + 1 : null,
     queryParams,
   }
 }

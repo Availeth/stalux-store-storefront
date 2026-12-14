@@ -74,13 +74,13 @@ export const createTransferRequest = async (
   state: {
     success: boolean
     error: string | null
-    order: HttpTypes.StoreOrder | null
+    order: Pick<HttpTypes.StoreOrder, "id" | "email"> | null
   },
   formData: FormData
 ): Promise<{
   success: boolean
   error: string | null
-  order: HttpTypes.StoreOrder | null
+  order: Pick<HttpTypes.StoreOrder, "id" | "email"> | null
 }> => {
   const id = formData.get("order_id") as string
 

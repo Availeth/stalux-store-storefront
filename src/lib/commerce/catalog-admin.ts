@@ -6,6 +6,10 @@ import {
 } from "../util/catalog-filters"
 import type { HttpTypes } from "@medusajs/types"
 import {
+  PRODUCT_HANDLE_MAX_LENGTH,
+  productHandleFromTitle,
+} from "../util/product-handle"
+import {
   CommerceError,
   Connection,
   database,
@@ -76,6 +80,26 @@ export type EditorProduct = {
 }
 const idPattern = /^[a-z0-9][a-z0-9_-]{0,100}$/i
 const handlePattern = /^[a-z0-9][a-z0-9-]{0,100}$/
+const catalogWriteLock = "select pg_advisory_xact_lock(7093641)"
+
+async function availableProductHandle(title: string, db: Connection) {
+  const base = productHandleFromTitle(title)
+  const matching = await rows<{ handle: string }>(
+    "select handle from commerce.products where handle like $1",
+    [`${base.slice(0, PRODUCT_HANDLE_MAX_LENGTH - 11)}%`],
+    db
+  )
+  const taken = new Set(matching.map(({ handle }) => handle))
+  let candidate = base
+  for (let number = 2; taken.has(candidate); number++) {
+    const suffix = `-${number}`
+    const stem = base
+      .slice(0, PRODUCT_HANDLE_MAX_LENGTH - suffix.length)
+      .replace(/-+$/, "")
+    candidate = stem + suffix
+  }
+  return candidate
+}
 const obsoleteField = (id: string) =>
   ["stalux_part_number", "manufacturer_part_number"].includes(id)
 
@@ -169,8 +193,8 @@ export async function saveProduct(
   actor: string
 ) {
   return transaction(async (db) => {
-    if (!input.title || !handlePattern.test(input.handle))
-      throw new CommerceError("Enter a title and a valid lowercase URL handle")
+    if (!input.title.trim()) throw new CommerceError("Enter a product title")
+    await db.query(catalogWriteLock)
     const existing = input.id
       ? requireRecord(
           await one<EditorProduct>(
@@ -185,6 +209,14 @@ export async function saveProduct(
       throw new CommerceError(
         "The product was edited elsewhere. Reload and try again",
         409
+      )
+    if (
+      input.handle &&
+      input.handle !== existing?.handle &&
+      !handlePattern.test(input.handle)
+    )
+      throw new CommerceError(
+        "Use lowercase letters, numbers, and hyphens for the URL handle"
       )
     const pinned =
       !input.upgrade &&
@@ -202,6 +234,22 @@ export async function saveProduct(
       new Map(categories.map((category) => [category.id, category]))
     )
     const leaf = trail.at(-1)
+    if (input.category && !leaf)
+      throw new CommerceError("Choose an existing category")
+    if (
+      input.publish &&
+      (!leaf ||
+        trail.length < 2 ||
+        trail.some(
+          (category) =>
+            !categories.find((record) => record.id === category.id)?.visible
+        ) ||
+        categories.some((category) => category.parent_category_id === leaf.id))
+    ) {
+      throw new CommerceError(
+        "Select a category and its deepest visible subcategory before publishing"
+      )
+    }
     const configured = resolve(
       categories.map((category) => ({
         ...category,
@@ -231,21 +279,9 @@ export async function saveProduct(
           .join(" ")
       )
     }
-    if (
-      input.publish &&
-      (!leaf ||
-        trail.length < 2 ||
-        trail.some(
-          (category) =>
-            !categories.find((record) => record.id === category.id)?.visible
-        ) ||
-        categories.some(
-          (category) => category.parent_category_id === leaf.id
-        ) ||
-        configured.missingTemplate)
-    ) {
+    if (input.publish && configured.missingTemplate) {
       throw new CommerceError(
-        "Choose a visible primary subcategory with an available template"
+        "The selected category needs an available specification template before publishing"
       )
     }
     if (
@@ -329,6 +365,10 @@ export async function saveProduct(
       input.description,
       ...items.map((item) => item.part_number),
     ].join(" ")
+    const handle =
+      input.handle ||
+      existing?.handle ||
+      (await availableProductHandle(input.title, db))
     await db.query(
       `insert into commerce.products(id,handle,title,manufacturer,category_id,type_id,published,display,spec_values,template_versions,facets,search_text)
       values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict(id) do update set handle=excluded.handle,title=excluded.title,
@@ -337,7 +377,7 @@ export async function saveProduct(
       facets=excluded.facets,search_text=excluded.search_text,updated_at=now(),revision=commerce.products.revision+1`,
       [
         id,
-        input.handle,
+        handle,
         input.title,
         input.manufacturer,
         category,
@@ -429,7 +469,7 @@ export async function saveCategory(
   if (!category.name || !handlePattern.test(category.handle))
     throw new CommerceError("Enter a name and a valid URL handle")
   await transaction(async (db) => {
-    await db.query("select pg_advisory_xact_lock(7093641)")
+    await db.query(catalogWriteLock)
     const id = category.id || randomUUID()
     const ancestors = await rows<{ id: string }>(
       `with recursive tree as (
@@ -555,8 +595,14 @@ export async function saveSupplier(
   address: Address,
   actor: string
 ) {
-  if (!name) throw new CommerceError("Enter a supplier name")
-  validateAddress(address)
+  const origin = validateAddress(
+    { ...address, province: address.province?.trim().toUpperCase() },
+    { requireContactName: false }
+  )
+  const supplierName =
+    name.trim() ||
+    origin.company?.trim() ||
+    `${origin.address_1}, ${origin.city}, ${origin.province} ${origin.postal_code}`
   await transaction(async (db) => {
     const key = id || randomUUID()
     const previous = await one<{ origin: Address }>(
@@ -567,12 +613,12 @@ export async function saveSupplier(
     await db.query(
       `insert into commerce.suppliers(id,name,contact_email,origin) values($1,$2,$3,$4)
       on conflict(id) do update set name=excluded.name,contact_email=excluded.contact_email,origin=excluded.origin,updated_at=now()`,
-      [key, name, email || null, address]
+      [key, supplierName, email || null, origin]
     )
     if (
       previous &&
-      Object.keys(address).some(
-        (field) => previous.origin[field] !== address[field]
+      Object.keys({ ...previous.origin, ...origin }).some(
+        (field) => (previous.origin[field] ?? "") !== (origin[field] ?? "")
       )
     ) {
       await db.query(

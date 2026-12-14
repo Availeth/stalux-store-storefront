@@ -25,6 +25,7 @@ import {
   createPayPalOrder,
   getPayPalOrder,
   PayPalOrder,
+  requirePayPalCheckoutConfiguration,
 } from "./paypal"
 import { centsFromDecimal, validParcel } from "./shippo"
 
@@ -57,6 +58,7 @@ export async function beginPayment(id: string) {
       return existing
     if (process.env.STALUX_CHECKOUT_ENABLED !== "true")
       throw new CommerceError("Checkout is temporarily paused", 503)
+    requirePayPalCheckoutConfiguration()
     if (existing) await releasePayment(id, db)
     const shipping = validateAddress(cart.shipping_address)
     const billing = validateAddress(cart.billing_address)

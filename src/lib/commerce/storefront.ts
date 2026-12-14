@@ -1,5 +1,5 @@
 import "server-only"
-import type Medusa from "@medusajs/js-sdk"
+import type { HttpTypes } from "@medusajs/types"
 import { verifiedCustomer } from "./auth"
 import {
   catalogCategories,
@@ -30,7 +30,72 @@ import {
 } from "./orders"
 import { beginPayment, completePayment } from "./payment"
 
-type StoreRequest = { query?: Record<string, unknown>; body?: unknown }
+type StoreRequest = Pick<RequestInit, "method" | "cache"> & {
+  query?: Record<string, unknown>
+  body?: unknown
+  headers?: Record<string, string | null | undefined>
+  next?: { tags?: string[]; revalidate?: number | false }
+}
+
+// Retain the storefront's existing call signatures while handling them in process.
+type StoreAction<Args extends unknown[], Result = unknown> = (
+  ...args: [...Args, ...requestOptions: unknown[]]
+) => Promise<Result>
+
+type Storefront = {
+  client: { fetch: typeof storeFetch }
+  store: {
+    cart: {
+      create: StoreAction<[], Awaited<ReturnType<typeof createCart>>>
+      update: StoreAction<
+        [string, HttpTypes.StoreUpdateCart],
+        HttpTypes.StoreCartResponse
+      >
+      createLineItem: StoreAction<
+        [string, { variant_id: string; quantity: number }]
+      >
+      updateLineItem: StoreAction<[string, string, { quantity: number }]>
+      deleteLineItem: StoreAction<[string, string]>
+      addShippingMethod: StoreAction<[string, { option_id: string }]>
+      complete: StoreAction<[string], HttpTypes.StoreCompleteCartResponse>
+      transferCart: StoreAction<[string]>
+    }
+    payment: {
+      initiatePaymentSession: StoreAction<
+        [{ id: string }, { provider_id: string }]
+      >
+    }
+    customer: {
+      update: StoreAction<
+        [HttpTypes.StoreUpdateCustomer],
+        HttpTypes.StoreCustomerResponse
+      >
+      createAddress: StoreAction<
+        [Record<string, unknown>],
+        HttpTypes.StoreCustomerResponse
+      >
+      updateAddress: StoreAction<
+        [string, HttpTypes.StoreUpdateCustomerAddress],
+        HttpTypes.StoreCustomerResponse
+      >
+      deleteAddress: StoreAction<[string]>
+    }
+    order: {
+      requestTransfer: StoreAction<
+        [string],
+        Awaited<ReturnType<typeof requestOrderTransfer>>
+      >
+      acceptTransfer: StoreAction<
+        [string, { token: string }],
+        Awaited<ReturnType<typeof confirmOrderTransfer>>
+      >
+      declineTransfer: StoreAction<
+        [string, { token: string }],
+        Awaited<ReturnType<typeof confirmOrderTransfer>>
+      >
+    }
+  }
+}
 
 async function storeFetch<T>(path: string, init?: StoreRequest): Promise<T> {
   const query = init?.query ?? {}
@@ -172,4 +237,4 @@ export const postgresStorefront = {
         confirmOrderTransfer(id, token, false),
     },
   },
-} as unknown as Medusa
+} as unknown as Storefront

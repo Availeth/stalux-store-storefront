@@ -65,7 +65,14 @@ Module._load = function (request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain)
 }
 
-const { catalogProducts } = require("../src/lib/commerce/catalog.ts")
+const {
+  catalogCategories,
+  catalogProducts,
+} = require("../src/lib/commerce/catalog.ts")
+const {
+  getCategoryPath,
+  getCategoryIds,
+} = require("../src/lib/util/catalog-categories.ts")
 const {
   createCart,
   changeLine,
@@ -85,7 +92,9 @@ const {
   updatePurchaseOrder,
 } = require("../src/lib/commerce/orders.ts")
 const {
+  saveCategory,
   saveProduct,
+  saveSupplier,
   saveTemplate,
 } = require("../src/lib/commerce/catalog-admin.ts")
 
@@ -115,10 +124,11 @@ let capturePending = false
 let verifiedWebhook = true
 const fakeEnvironment = {
   STALUX_DATABASE_URL: "postgres://test",
-  STALUX_COMMERCE: "postgres",
   STALUX_CHECKOUT_ENABLED: "true",
   SHIPPO_API_TOKEN: "test",
+  PAYPAL_ENVIRONMENT: "live",
   PAYPAL_CLIENT_ID: "test",
+  NEXT_PUBLIC_PAYPAL_CLIENT_ID: "test",
   PAYPAL_CLIENT_SECRET: "test",
   PAYPAL_WEBHOOK_ID: "local",
 }
@@ -171,7 +181,8 @@ before(async () => {
     )
   }
   global.fetch = async (url, init) => {
-    const path = new URL(url).pathname
+    const request = new URL(url)
+    const path = request.pathname
     const body = init.body
       ? JSON.parse(
           init.body === "grant_type=client_credentials" ? "{}" : init.body
@@ -193,6 +204,7 @@ before(async () => {
         ],
       })
     }
+    assert.equal(request.hostname, "api-m.paypal.com")
     if (path === "/v1/oauth2/token")
       return Response.json({ access_token: "fake", expires_in: 600 })
     if (path === "/v1/notifications/verify-webhook-signature")
@@ -288,6 +300,30 @@ test("catalog filters at the database and ignores expired quantities", async () 
     1
   )
   await assert.rejects(create([["i3", 1]]), /insufficient/)
+})
+
+test("rejects incomplete PayPal configuration before creating a payment attempt", async () => {
+  const id = await create([["i2", 1]])
+  await quoteCart(id)
+  await chooseShipping(id, "shippo-us")
+  try {
+    delete process.env.PAYPAL_ENVIRONMENT
+    await assert.rejects(beginPayment(id), /PayPal is temporarily unavailable/)
+    process.env.PAYPAL_ENVIRONMENT = fakeEnvironment.PAYPAL_ENVIRONMENT
+    process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID = "different-client"
+    await assert.rejects(beginPayment(id), /PayPal is temporarily unavailable/)
+    process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID =
+      fakeEnvironment.NEXT_PUBLIC_PAYPAL_CLIENT_ID
+    delete process.env.PAYPAL_WEBHOOK_ID
+    await assert.rejects(beginPayment(id), /PayPal is temporarily unavailable/)
+  } finally {
+    Object.assign(process.env, fakeEnvironment)
+  }
+  const payment = await db.query(
+    "select id from commerce.payments where cart_id=$1",
+    [id]
+  )
+  assert.equal(payment.rows.length, 0)
 })
 
 test("uses both supplier origins, keeps a lost capture recoverable, and supports split fulfillment and a partial refund", async () => {
@@ -668,4 +704,205 @@ test("a supplier can ship different products from different origins under one pu
   )
   assert.equal(rows.length, 1)
   assert.equal(rows[0].items.length, 2)
+})
+
+test("generates unique product handles and preserves saved URLs after title edits", async () => {
+  const actor = "11111111-1111-4111-8111-111111111111"
+  const draft = {
+    id: "",
+    title: "Mótór / 1326AB-B740E-21-K7",
+    handle: "",
+    manufacturer: "",
+    category: "",
+    type: "",
+    revision: 0,
+    description: "",
+    subtitle: "",
+    images: [],
+    upgrade: false,
+    publish: false,
+    values: {},
+    items: [],
+  }
+  const first = await saveProduct(draft, actor)
+  const second = await saveProduct(draft, actor)
+  const custom = await saveProduct({ ...draft, handle: "custom-motor" }, actor)
+  await saveProduct(
+    { ...draft, id: first, title: "Updated motor title" },
+    actor
+  )
+  const { rows } = await db.query(
+    "select handle from commerce.products where id=any($1::text[]) order by handle",
+    [[first, second, custom]]
+  )
+  assert.deepEqual(
+    rows.map(({ handle }) => handle),
+    ["custom-motor", "motor-1326ab-b740e-21-k7", "motor-1326ab-b740e-21-k7-2"]
+  )
+})
+
+test("publishes products at deep category levels with inherited specifications", async () => {
+  const actor = "11111111-1111-4111-8111-111111111111"
+  const hierarchy = [
+    ["servo-products", "Servo Products"],
+    ["servo-drive-control", "Servo Drive/Servo Control"],
+    ["parker", "Parker"],
+    ["compumotor", "Compumotor"],
+  ]
+  await saveTemplate(
+    {
+      id: "servo-drive-specs",
+      name: "Servo drives",
+      summaryFieldIds: ["drive-voltage"],
+      fields: [
+        {
+          id: "drive-voltage",
+          label: "Drive voltage",
+          section: "Electrical",
+          input: "number",
+          required: true,
+          typeIds: ["servo-drive"],
+        },
+      ],
+    },
+    actor
+  )
+  for (const [index, [id, name]] of hierarchy.entries()) {
+    await saveCategory(
+      {
+        id,
+        handle: id,
+        name,
+        description: "",
+        rank: 0,
+        visible: true,
+        parent: hierarchy[index - 1]?.[0] ?? "",
+        assignment:
+          index === 1
+            ? {
+                templateId: "servo-drive-specs",
+                types: [{ id: "servo-drive", label: "Servo drive" }],
+              }
+            : {},
+      },
+      actor
+    )
+  }
+
+  const product = {
+    id: "",
+    title: "6K2-NK",
+    handle: "",
+    manufacturer: "Parker",
+    category: "compumotor",
+    type: "servo-drive",
+    revision: 0,
+    description: "",
+    subtitle: "",
+    images: [],
+    upgrade: false,
+    publish: true,
+    values: { temperature: 0, "drive-voltage": 24 },
+    items: [
+      {
+        id: "",
+        title: "6K2-NK",
+        part_number: "6K2-NK",
+        price_cents: 20000,
+        supplier_id: "s1",
+        confirmed_quantity: 0,
+        confirmed_until: null,
+        lead_days: null,
+        parcel: { weight: 100, length: 1, width: 2, height: 3 },
+        active: true,
+      },
+    ],
+  }
+  await assert.rejects(
+    saveProduct({ ...product, category: "parker" }, actor),
+    /deepest visible subcategory/
+  )
+  await assert.rejects(
+    saveProduct({ ...product, type: "" }, actor),
+    /applicable product type/
+  )
+  const id = await saveProduct(product, actor)
+
+  const categories = await catalogCategories({ limit: 100 })
+  const result = await catalogProducts({
+    category_id: getCategoryIds(categories, "servo-products"),
+  })
+  assert.deepEqual(
+    result.products.map((product) => product.id),
+    [id]
+  )
+  const published = result.products[0]
+  const specs = published.metadata.stalux_specifications
+  assert.equal(specs.classification.typeId, "servo-drive")
+  assert.equal(
+    specs.sections
+      .flatMap((section) => section.fields)
+      .find((field) => field.id === "drive-voltage").value,
+    24
+  )
+  assert.deepEqual(
+    [
+      ...getCategoryPath(categories, specs.classification.subcategoryId).map(
+        ({ name }) => name
+      ),
+      published.title,
+    ],
+    [
+      "Servo Products",
+      "Servo Drive/Servo Control",
+      "Parker",
+      "Compumotor",
+      "6K2-NK",
+    ]
+  )
+})
+
+test("saves a supplier with only a ship-from location and uses it for rates", async () => {
+  const actor = "11111111-1111-4111-8111-111111111111"
+  const id = "supplier-address-only"
+  const origin = {
+    address_1: "200 Main Street",
+    city: "Houston",
+    province: "tx",
+    postal_code: "77001",
+    country_code: "us",
+  }
+  for (const field of ["address_1", "city", "province", "postal_code"]) {
+    await assert.rejects(
+      saveSupplier(id, "", "", { ...origin, [field]: "" }, actor),
+      /shipping address|state code|ZIP code/
+    )
+  }
+  await saveSupplier(
+    id,
+    "Warehouse",
+    "orders@example.com",
+    { ...origin, first_name: "Shipping" },
+    actor
+  )
+  await saveSupplier(id, "", "", origin, actor)
+  const { rows: [saved] } = await db.query(
+    "select name,contact_email,origin from commerce.suppliers where id=$1",
+    [id]
+  )
+  assert.equal(saved.name, "200 Main Street, Houston, TX 77001")
+  assert.equal(saved.contact_email, null)
+  assert.deepEqual(saved.origin, { ...origin, province: "TX" })
+
+  await db.query(
+    `insert into commerce.items(id,product_id,manufacturer_key,part_number,title,price_cents,supplier_id,
+    parcel,confirmed_quantity,confirmed_until)
+    values ('i-address-only','p1','maker','ADDR-ONLY','Warehouse item',10000,$1,$2,2,now()+interval '1 hour')`,
+    [id, { weight: 900, length: 20, width: 15, height: 10 }]
+  )
+  const cart = await create([["i-address-only", 1]])
+  const quote = await quoteCart(cart)
+  assert.equal(quote.cents, 750)
+  assert.equal(rates.at(-1).address_from.name, saved.name)
+  assert.equal(rates.at(-1).address_to.name, "Buy Test")
 })

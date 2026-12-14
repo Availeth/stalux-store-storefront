@@ -84,7 +84,7 @@ const PayPalApprovalButton = ({
     setSubmitting(true)
     setError(null)
     try {
-      // Medusa verifies the approval and authorizes the payment before completing.
+      // The server verifies the approval and captures the payment before completing.
       const result = await placeOrder(cart.id)
       if (result) {
         setError(result.error)

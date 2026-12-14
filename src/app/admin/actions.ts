@@ -15,7 +15,6 @@ import {
   saveTemplate,
 } from "@lib/commerce/catalog-admin"
 import { CommerceError, database } from "@lib/commerce/db"
-import { useStaluxCommerce } from "@lib/commerce/mode"
 import { issueRefund, updatePurchaseOrder } from "@lib/commerce/orders"
 import { centsFromDecimal } from "@lib/commerce/shippo"
 import type { Entries, Template } from "@lib/commerce/specifications/model"
@@ -72,7 +71,6 @@ export async function adminLogin(
   _: ActionState,
   form: FormData
 ): Promise<ActionState> {
-  if (!useStaluxCommerce) return { error: "The Stalux admin is unavailable" }
   const { error } = await (
     await authClient()
   ).auth.signInWithPassword({
@@ -84,7 +82,6 @@ export async function adminLogin(
 }
 
 export async function adminLogout() {
-  if (!useStaluxCommerce) return
   await (await authClient()).auth.signOut()
   redirect("/admin")
 }
@@ -93,8 +90,7 @@ export async function staffMfa(
   _: ActionState,
   form: FormData
 ): Promise<ActionState> {
-  if (!useStaluxCommerce || !(await staffSession()))
-    return { error: "Staff access required" }
+  if (!(await staffSession())) return { error: "Staff access required" }
   const auth = (await authClient()).auth
   const factorId = value(form, "factor")
   if (!factorId) {
@@ -123,7 +119,6 @@ export async function writeAdmin(
   _: ActionState,
   form: FormData
 ): Promise<ActionState> {
-  if (!useStaluxCommerce) return { error: "The Stalux admin is unavailable" }
   let target: string | undefined
   const action = value(form, "action")
   const id = value(form, "id")

@@ -1,13 +1,13 @@
 import { HttpTypes } from "@medusajs/types"
 
 export function shippingAddressError(
-  address?: Partial<HttpTypes.StoreCartAddress> | null
+  address?: Partial<HttpTypes.StoreCartAddress> | null,
+  { requireContactName = true }: { requireContactName?: boolean } = {}
 ): string | null {
   if (
     !address ||
     [
-      address.first_name,
-      address.last_name,
+      ...(requireContactName ? [address.first_name, address.last_name] : []),
       address.address_1,
       address.city,
       address.postal_code,
