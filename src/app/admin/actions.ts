@@ -13,6 +13,8 @@ import { CommerceError, database } from "@lib/commerce/db"
 import { issueRefund, updatePurchaseOrder } from "@lib/commerce/orders"
 import { centsFromDecimal } from "@lib/commerce/shippo"
 import type { Entries, Template } from "@lib/commerce/specifications/model"
+import { checkPayPalWebhook } from "@lib/commerce/paypal"
+import { usStateCode } from "@lib/util/us-states"
 import { randomUUID } from "node:crypto"
 
 export type ActionState = {
@@ -84,17 +86,43 @@ export async function writeAdmin(
   form: FormData
 ): Promise<ActionState> {
   let target: string | undefined
-  const action = value(form, "action")
-  const id = value(form, "id")
+  const action = value(form, "adminAction")
+  const id = value(form, "recordId")
   try {
+    if (action === "verify-paypal") {
+      await staffAccess()
+      try {
+        await checkPayPalWebhook(true)
+        return {
+          message:
+            "PayPal accepted the app credentials. The webhook destination and capture subscriptions match the store.",
+        }
+      } catch {
+        return {
+          error:
+            "Could not verify PayPal. Check the app credentials, store URL, webhook ID and capture event subscriptions.",
+        }
+      }
+    }
     if (action === "product") {
       const { user_id: actor } = await staffAccess("catalog")
-      const count = Math.min(100, Number(value(form, "itemCount")) || 0)
-      const items = Array.from({ length: count }, (_, index) => {
-        const read = (key: string) => value(form, `item-${index}-${key}`)
-        const decimals = ["weight", "length", "width", "height"].map(read)
-        const [weight, length, width, height] = decimals.map(Number)
-        const origin = read("override_street")
+      const [intent, ...duplicates] = form.getAll("publish")
+      if (duplicates.length || (intent !== "true" && intent !== "false")) {
+        return {
+          error: "Choose whether to publish the product or save a draft.",
+        }
+      }
+      const read = (key: string) => value(form, key)
+      const decimals = ["weight", "length", "width", "height"].map(read)
+      const [weight, length, width, height] = decimals.map(Number)
+      const pricing = {
+        price_cents: centsFromDecimal(read("price")),
+        supplier_id: read("supplier_id") || null,
+        quantity: Number(read("quantity") || NaN),
+        parcel: decimals.every(Boolean)
+          ? { weight, length, width, height }
+          : null,
+        origin_override: read("override_street")
           ? {
               first_name: read("override_first"),
               last_name: read("override_last"),
@@ -105,26 +133,8 @@ export async function writeAdmin(
               postal_code: read("override_zip"),
               country_code: "us",
             }
-          : null
-        return {
-          id: read("id"),
-          title: read("title"),
-          part_number: read("part_number"),
-          price_cents: centsFromDecimal(read("price")),
-          supplier_id: read("supplier_id") || null,
-          parcel: decimals.every(Boolean)
-            ? { weight, length, width, height }
-            : null,
-          confirmed_quantity: Number(read("confirmed_quantity") || 0),
-          confirmed_until: read("confirmed_until")
-            ? read("confirmed_until") + "Z"
-            : null,
-          lead_days: read("lead_days") ? Number(read("lead_days")) : null,
-          active: exists(form, `item-${index}-active`),
-          reconfirm: exists(form, `item-${index}-reconfirm`),
-          origin_override: origin,
-        }
-      })
+          : null,
+      }
       const values: Entries = json(form, "spec_values")
       const images = value(form, "images")
         .split(/\r?\n/)
@@ -175,9 +185,12 @@ export async function writeAdmin(
           subtitle: value(form, "subtitle"),
           images,
           values,
-          items,
+          pricing,
+          initialQuantity: exists(form, "initialQuantity")
+            ? Number(read("initialQuantity"))
+            : undefined,
           upgrade: exists(form, "upgrade"),
-          publish: value(form, "publish") === "true",
+          publish: intent === "true",
         },
         actor
       )
@@ -273,10 +286,11 @@ export async function writeAdmin(
       )
     } else if (action === "tax") {
       await staffAccess()
+      const state = usStateCode(value(form, "state"))
       const rate = value(form, "rate")
       const bps = Math.round(Number(rate) * 100)
       if (
-        !/^[A-Z]{2}$/.test(value(form, "state")) ||
+        !state ||
         !/^\d{1,3}(?:\.\d{1,2})?$/.test(rate) ||
         !Number.isInteger(bps) ||
         bps < 0 ||
@@ -286,7 +300,7 @@ export async function writeAdmin(
       await database().query(
         `insert into commerce.tax_rules values($1,$2,$3) on conflict(state)
         do update set rate_bps=excluded.rate_bps,tax_shipping=excluded.tax_shipping`,
-        [value(form, "state"), bps, exists(form, "tax_shipping")]
+        [state, bps, exists(form, "tax_shipping")]
       )
     } else if (action === "promotion") {
       await staffAccess()

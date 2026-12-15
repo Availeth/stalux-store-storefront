@@ -74,6 +74,7 @@ export function centsFromDecimal(amount: unknown): number | null {
 }
 
 type Rate = {
+  test?: boolean
   object_id?: string
   provider?: string
   amount?: string
@@ -87,7 +88,11 @@ async function rateFor(
   parcel: Parcel
 ) {
   const token = process.env.SHIPPO_API_TOKEN
-  if (!token)
+  if (
+    !token ||
+    (process.env.VERCEL_ENV === "production" &&
+      !token.startsWith("shippo_live_"))
+  )
     throw new CommerceError("Shipping quotes are temporarily unavailable", 503)
   const response = await fetch("https://api.goshippo.com/shipments/", {
     method: "POST",
@@ -120,6 +125,7 @@ async function rateFor(
     .flatMap((rate) => {
       const cents = centsFromDecimal(rate.amount)
       return rate.object_id &&
+        !(rate.test && token.startsWith("shippo_live_")) &&
         rate.currency === "USD" &&
         cents !== null &&
         cents > 0

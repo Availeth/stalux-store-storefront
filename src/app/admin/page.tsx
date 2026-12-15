@@ -2,6 +2,8 @@ import { PlusMini } from "@medusajs/icons"
 import Link from "next/link"
 import { randomUUID } from "node:crypto"
 import { staffSession } from "@lib/commerce/auth"
+import { availableQuantity } from "@lib/commerce/catalog"
+import { checkoutChecks } from "@lib/commerce/readiness"
 import { catalogEditor, catalogSettings } from "@lib/commerce/catalog-admin"
 import { one, requireRecord, rows } from "@lib/commerce/db"
 import { readPurchaseOrder, type Order } from "@lib/commerce/orders"
@@ -56,8 +58,8 @@ async function Products({
   }>(
     `
     select p.id,p.title,p.manufacturer,p.published,
-      coalesce((select sum(greatest(i.confirmed_quantity-i.reserved_quantity,0))
-        from commerce.items i where i.product_id=p.id and i.active and i.confirmed_until>now()),0) available
+      coalesce((select sum(${availableQuantity})
+        from commerce.items i where i.product_id=p.id and i.active),0) available
     from commerce.products p
     where ($1::text is null
       or strpos(lower(p.title), lower($1)) > 0
@@ -106,7 +108,7 @@ async function Products({
                   <th>Product</th>
                   <th>Manufacturer</th>
                   <th>Publication</th>
-                  <th className={styles.numeric}>Confirmed units</th>
+                  <th className={styles.numeric}>Available units</th>
                 </tr>
               </thead>
               <tbody>
@@ -160,17 +162,14 @@ function Pagination({
 }) {
   if (offset === 0 && !hasNext) return null
   const filters = query ? `&q=${encodeURIComponent(query)}` : ""
-  const pageLink = (start: number) => `${link(section)}&offset=${start}${filters}`
+  const pageLink = (start: number) =>
+    `${link(section)}&offset=${start}${filters}`
   return (
     <nav aria-label="Pagination" className={styles.pagination}>
       {offset > 0 && (
-        <Link href={pageLink(Math.max(0, offset - 100))}>
-          Previous page
-        </Link>
+        <Link href={pageLink(Math.max(0, offset - 100))}>Previous page</Link>
       )}
-      {hasNext && (
-        <Link href={pageLink(offset + 100)}>Next page</Link>
-      )}
+      {hasNext && <Link href={pageLink(offset + 100)}>Next page</Link>}
     </nav>
   )
 }
@@ -565,7 +564,7 @@ async function PurchaseOrderDetail({ id }: { id: string }) {
             <tbody>
               {open.map((item) => (
                 <tr key={item.id}>
-                  <td>{item.part_number}</td>
+                  <td>{item.part_number || "—"}</td>
                   <td>{item.product_title}</td>
                   <td>{item.quantity}</td>
                   <td>{item.shipped}</td>
@@ -618,7 +617,7 @@ async function PurchaseOrderDetail({ id }: { id: string }) {
                     <Input
                       key={item.id}
                       type="number"
-                      label={`Quantity of ${item.part_number} (up to ${item.remaining})`}
+                      label={`Quantity of ${item.part_number || item.product_title} (up to ${item.remaining})`}
                       name={`line-${item.id}`}
                     />
                   ))}
@@ -638,7 +637,7 @@ async function PurchaseOrderDetail({ id }: { id: string }) {
                     <Input
                       key={item.id}
                       type="number"
-                      label={`Quantity of ${item.part_number} (up to ${item.remaining})`}
+                      label={`Quantity of ${item.part_number || item.product_title} (up to ${item.remaining})`}
                       name={`line-${item.id}`}
                     />
                   ))}
@@ -828,7 +827,14 @@ async function Orders({ id, offset }: { id?: string; offset: number }) {
 }
 
 async function Settings() {
-  const [taxes, promotions] = await Promise.all([
+  const checks = checkoutChecks()
+  const [stock, taxes, promotions] = await Promise.all([
+    one<{ sellable: number; suppliers: number; delayed: number }>(`
+      select count(distinct p.id)::int sellable,
+        (select count(*)::int from commerce.suppliers) suppliers,
+        (select count(*)::int from commerce.outbox where sent_at is null) delayed
+      from commerce.items i join commerce.products p on p.id=i.product_id
+      where p.published and i.active and (${availableQuantity})>0`),
     rows<{ state: string; rate_bps: number; tax_shipping: boolean }>(
       "select * from commerce.tax_rules order by state"
     ),
@@ -839,12 +845,72 @@ async function Settings() {
   return (
     <>
       <PageHeading title="Store settings" />
+      <section className={styles.panel}>
+        <h2>Checkout readiness</h2>
+        <p>
+          New payment attempts are {checks.enabled ? "enabled" : "paused"}. Live
+          orders require an available part, carrier rate, tax rule and payment
+          services.
+        </p>
+        <ul className={styles.stack}>
+          <li>
+            <Link href={link("suppliers")}>Suppliers</Link> · {stock?.suppliers}
+          </li>
+          <li>
+            <Link href={link("products")}>
+              Published products in stock
+            </Link>{" "}
+            · {stock?.sellable}
+          </li>
+          <li>Destination tax rules · {taxes.length}</li>
+          <li>
+            PayPal settings ·{" "}
+            {checks.paypal
+              ? process.env.PAYPAL_ENVIRONMENT === "live"
+                ? "Live"
+                : "Sandbox"
+              : "Check the app and environment"}
+          </li>
+          <li>
+            Shippo token ·{" "}
+            {checks.shipping ? "Configured" : "Check the token and mode"}
+          </li>
+          <li>
+            Order email ·{" "}
+            {checks.email ? "Configured" : "Queued only. Connect a verified Resend sender"} ·{" "}
+            {stock?.delayed} unsent
+          </li>
+          <li>
+            Scheduled worker ·{" "}
+            {checks.worker ? "Secret configured. Verify the worker runs every minute before selling" : "Missing CRON_SECRET"}
+          </li>
+        </ul>
+        <p>
+          These checks show settings and inventory. Verify a shipping quote,
+          test payment, refund and email delivery before launch.
+        </p>
+        <Form action="verify-paypal">
+          <button>Check PayPal connection and webhook</button>
+        </Form>
+      </section>
       <div className={styles.panel}>
         <h2>US checkout tax rules</h2>
+        <p>
+          Only states with a saved rule can proceed to payment. Enter an
+          approved statewide rate, including zero only when applicable. City and
+          county rates are not calculated separately.
+        </p>
         {taxes.length > 0 && (
           <p>
             {taxes
-              .map((tax) => `${tax.state} ${tax.rate_bps / 100}%`)
+              .map(
+                (tax) =>
+                  `${tax.state} ${tax.rate_bps / 100}%${
+                    tax.tax_shipping
+                      ? " including shipping"
+                      : " excluding shipping"
+                  }`
+              )
               .join(" · ")}
           </p>
         )}
@@ -946,7 +1012,8 @@ export default async function Admin({
 
   const { section, id, saved, offset, q } = await searchParams
   const query =
-    (Array.isArray(q) ? q[0] : q)?.replaceAll("\0", "").trim().slice(0, 200) ?? ""
+    (Array.isArray(q) ? q[0] : q)?.replaceAll("\0", "").trim().slice(0, 200) ??
+    ""
   const start = Number(offset)
   const pageOffset =
     Number.isSafeInteger(start) && start > 0 ? Math.min(start, 1000000) : 0

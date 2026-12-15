@@ -24,7 +24,7 @@ import SideMenu from "@modules/layout/components/side-menu"
 
 const headerHighlights = [
   {
-    label: "Fast Shipping",
+    label: "US shipping",
     Icon: TruckFast,
   },
   {
@@ -32,11 +32,11 @@ const headerHighlights = [
     Icon: ShieldCheck,
   },
   {
-    label: "Guaranteed Exact Fit",
+    label: "Part number search",
     Icon: Target,
   },
   {
-    label: "Easy Returns",
+    label: "Return assistance",
     Icon: ArrowPath,
   },
   {
@@ -57,7 +57,7 @@ export default async function Nav() {
     <ScrollAwareNav>
       <div className="bg-[#c21d2e] py-2">
         <p className="px-4 text-center text-[10px] font-semibold uppercase leading-snug tracking-[0.12em] text-white xsmall:text-[11px] small:text-[12px]">
-          Global Supplier - Expert Support - Fast Shipping
+          Industrial parts • Technical support • US shipping
         </p>
       </div>
 

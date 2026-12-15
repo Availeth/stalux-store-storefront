@@ -4,7 +4,7 @@ The Next.js storefront uses Supabase for Postgres, customer and staff authentica
 
 ## Run locally
 
-1. Use Node.js 24 and install dependencies with `npm ci`.
+1. Use Node.js 26 (`nvm install` from the project directory) and install dependencies with `npm ci`.
 2. Copy [`.env.example`](.env.example) to `.env.local` and point it at your development Supabase services.
 3. Apply the commerce migration and configure the database role using the [setup guide](docs/dropshipping-backend.md).
 4. Run `npm run dev` and open [the storefront](http://localhost:8000).

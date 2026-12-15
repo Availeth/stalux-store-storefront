@@ -1,9 +1,11 @@
+import LocalizedClientLink from "@modules/common/components/localized-client-link"
 import { productContactUrl } from "@lib/constants"
 import { ShoppingCart } from "@medusajs/icons"
 import { Button } from "@medusajs/ui"
 
 export type PurchaseControlsProps = {
-  availability: "In Stock" | "Backorder" | "Out of Stock" | "Check availability" | null
+  availability: "In Stock" | "Backorder" | "Out of Stock" | null
+  quotePart?: string
   quantity: number | ""
   maxQuantity: number
   onQuantityChange: (quantity: number | "") => void
@@ -18,6 +20,7 @@ const stepButtonClass =
 
 export default function PurchaseControls({
   availability,
+  quotePart,
   quantity,
   maxQuantity,
   onQuantityChange,
@@ -27,6 +30,23 @@ export default function PurchaseControls({
   error,
   buttonTestId,
 }: PurchaseControlsProps & { buttonTestId: string }) {
+  if (quotePart) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm" role="status">
+          {availability === "Out of Stock"
+            ? "Out of stock. Request a quote for pricing and delivery."
+            : "Request a quote for pricing and delivery."}
+        </p>
+        <LocalizedClientLink
+          className="block rounded-md bg-[#a51634] px-4 py-3 text-center font-semibold text-white hover:bg-[#870f29]"
+          href={"/contact?topic=quote&part=" + encodeURIComponent(quotePart)}
+        >
+          Request a quote
+        </LocalizedClientLink>
+      </div>
+    )
+  }
   const currentQuantity = quantity === "" ? 1 : quantity
 
   return (

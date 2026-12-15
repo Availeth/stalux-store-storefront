@@ -2,6 +2,7 @@
 
 import { Heading, Text, clx } from "@medusajs/ui"
 
+import LocalizedClientLink from "@modules/common/components/localized-client-link"
 import PaymentButton from "../payment-button"
 import { useSearchParams } from "next/navigation"
 
@@ -33,15 +34,60 @@ const Review = ({ cart }: { cart: any }) => {
           Review
         </Heading>
       </div>
+      {isOpen && !previousStepsCompleted && (
+        <LocalizedClientLink
+          className="underline"
+          href={
+            cart.shipping_methods?.length
+              ? "/checkout?step=payment"
+              : "/checkout?step=delivery"
+          }
+        >
+          Refresh shipping and payment details
+        </LocalizedClientLink>
+      )}
       {isOpen && previousStepsCompleted && (
         <>
           <div className="flex items-start gap-x-1 w-full mb-6">
             <div className="w-full">
               <Text className="txt-medium-plus text-ui-fg-base mb-1">
-                By placing your order, you confirm that you have read,
-                understand and accept our Terms of Use, Terms of Sale and
-                Returns Policy and acknowledge that you have read Medusa
-                Store&apos;s Privacy Policy.
+                Before paying, review the Stalux Automation{" "}
+                <LocalizedClientLink
+                  className="underline"
+                  href="/content/terms-of-use"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  terms of sale and use
+                </LocalizedClientLink>
+                ,{" "}
+                <LocalizedClientLink
+                  className="underline"
+                  href="/content/shipping"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  shipping details
+                </LocalizedClientLink>
+                ,{" "}
+                <LocalizedClientLink
+                  className="underline"
+                  href="/content/returns"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  returns policy
+                </LocalizedClientLink>{" "}
+                and{" "}
+                <LocalizedClientLink
+                  className="underline"
+                  href="/content/privacy-policy"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  privacy policy
+                </LocalizedClientLink>
+                .
               </Text>
             </div>
           </div>

@@ -45,12 +45,12 @@ const getProductDetails = (product: HttpTypes.StoreProduct) => {
 
 const shippingHighlights = [
   {
-    title: "Fast Delivery",
-    body: "Dispatch in 2-5 business days for stocked variants across supported regions.",
+    title: "US delivery",
+    body: "Check shipping prices at checkout. Contact us before ordering if you need a specific delivery date.",
   },
   {
-    title: "Simple Exchanges",
-    body: "Need a different variant? We process exchange requests through support with minimal downtime.",
+    title: "Returns and exchanges",
+    body: "Check eligibility for your part with Stalux before you order or ship an item back.",
   },
   {
     title: "Engineering Support",

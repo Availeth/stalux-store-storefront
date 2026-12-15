@@ -4,6 +4,24 @@ import LocalizedClientLink from "@modules/common/components/localized-client-lin
 
 const footerSections = [
   {
+    heading: "Customer service",
+    links: [
+      { label: "Help and tracking", href: "/customer-service" },
+      { label: "Contact us", href: "/contact" },
+      { label: "Request a quote", href: "/contact?topic=quote" },
+      { label: "Shipping and delivery", href: "/content/shipping" },
+      { label: "Returns and refunds", href: "/content/returns" },
+      { label: "Warranty", href: "/content/warranty" },
+    ],
+  },
+  {
+    heading: "Store policies",
+    links: [
+      { label: "Privacy policy", href: "/content/privacy-policy" },
+      { label: "Terms of sale and use", href: "/content/terms-of-use" },
+    ],
+  },
+  {
     heading: "Shop",
     links: [
       { label: "All products", href: "/store" },
@@ -66,7 +84,10 @@ export default function Footer() {
             </ul>
           </section>
 
-          <nav aria-label="Footer" className="grid gap-8 xsmall:grid-cols-2">
+          <nav
+            aria-label="Footer"
+            className="grid gap-8 xsmall:grid-cols-2 large:grid-cols-4"
+          >
             {footerSections.map((section) => (
               <section key={section.heading}>
                 <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-[#f6fbff]">

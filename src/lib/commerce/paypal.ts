@@ -194,6 +194,50 @@ export const refundPayPalCapture = (
     requestId("refund", refundId)
   )
 
+let checkedHook: { key: string; until: number } | undefined
+
+export async function checkPayPalWebhook(force = false) {
+  requirePayPalCheckoutConfiguration()
+  const hook = process.env.PAYPAL_WEBHOOK_ID!
+  const expected = new URL(
+    "/api/paypal/webhook",
+    // The sign-in redirect origin can be a Vercel alias. PayPal needs the canonical, non-redirecting endpoint.
+    process.env.VERCEL_ENV === "production"
+      ? "https://www.staluxautomation.com"
+      : process.env.NEXT_PUBLIC_BASE_URL
+  ).href
+  const key = [
+    paypalConfiguration().baseUrl,
+    process.env.PAYPAL_CLIENT_ID,
+    hook,
+    expected,
+  ].join("|")
+  if (!force && checkedHook?.key === key && checkedHook.until > Date.now())
+    return
+  checkedHook = undefined
+  const result = await call<{ url?: string; event_types?: { name: string }[] }>(
+    "/v1/notifications/webhooks/" + encodeURIComponent(hook)
+  )
+  const events = new Set(result.event_types?.map((event) => event.name))
+  const required = ["COMPLETED", "PENDING", "REFUNDED", "REVERSED"]
+  if (
+    result.url !== expected ||
+    !expected.startsWith("https://") ||
+    (!events.has("*") &&
+      (!required.every((name) => events.has("PAYMENT.CAPTURE." + name)) ||
+        !(
+          events.has("PAYMENT.CAPTURE.DENIED") ||
+          events.has("PAYMENT.CAPTURE.DECLINED")
+        )))
+  ) {
+    throw new CommerceError(
+      "Check the PayPal webhook URL and capture event subscriptions",
+      503
+    )
+  }
+  checkedHook = { key, until: Date.now() + 5 * 60 * 1000 }
+}
+
 export async function verifyPayPalEvent(
   headers: Headers,
   event: Record<string, unknown>

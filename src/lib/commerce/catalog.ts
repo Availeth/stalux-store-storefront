@@ -29,9 +29,8 @@ export function paging(query: Query) {
   return [integer(query.limit, 12, 100), integer(query.offset, 0, 1000000)]
 }
 
-export const availableQuantity = `case when i.confirmed_until > now() and i.supplier_id is not null
+export const availableQuantity = `case when i.supplier_id is not null
     and i.parcel is not null and i.price_cents is not null
-    and i.manufacturer_key is not null and i.part_number is not null
   then greatest(i.confirmed_quantity - i.reserved_quantity, 0) else 0 end`
 
 export const publicItem = `i.display || jsonb_build_object(
@@ -40,8 +39,7 @@ export const publicItem = `i.display || jsonb_build_object(
   'calculated_price',case when i.price_cents is not null then jsonb_build_object(
     'calculated_amount',i.price_cents / 100.0,'original_amount',i.price_cents / 100.0,
     'currency_code','usd','calculated_price',jsonb_build_object('price_list_type',null)) end,
-  'metadata',jsonb_build_object('manufacturer_part_number',i.part_number,'lead_days',i.lead_days,
-    'availability_unconfirmed',i.confirmed_until is null or i.confirmed_until<=now())
+  'metadata',jsonb_build_object('manufacturer_part_number',i.part_number)
 )`
 
 const asArray = (value: unknown) =>

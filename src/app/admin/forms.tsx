@@ -2,7 +2,14 @@
 
 import Image from "next/image"
 import Link from "next/link"
-import { useActionState, useEffect, useId, useState, type ReactNode } from "react"
+import {
+  startTransition,
+  useActionState,
+  useEffect,
+  useId,
+  useState,
+  type ReactNode,
+} from "react"
 import { adminLogin, writeAdmin } from "./actions"
 import styles from "./admin.module.css"
 import {
@@ -24,27 +31,44 @@ export function Form({
   children,
   action,
   id,
-  onReset,
 }: {
   children: ReactNode
   action: string
   id?: string
-  onReset?: () => void
 }) {
   const [state, submit, pending] = useActionState(writeAdmin, {})
+  // A redirect or interrupted action can leave the client without a result.
+  const error =
+    state == null
+      ? "The server didn’t confirm the change. Check the saved record in another tab before trying again."
+      : state.error
   return (
-    <form action={submit} onReset={onReset} className={styles.stack}>
-      <input type="hidden" name="action" value={action} />
-      <input type="hidden" name="id" value={id ?? ""} />
+    <form
+      action={submit}
+      onSubmit={(event) => {
+        if (action !== "product") return
+        // Dispatch without React's automatic form reset on validation errors.
+        // Successful saves remount the editor with its new revision.
+        event.preventDefault()
+        if (pending) return
+        const { submitter } = event.nativeEvent as SubmitEvent
+        const data = new FormData(event.currentTarget, submitter)
+        startTransition(() => submit(data))
+      }}
+      className={styles.stack}
+    >
+      {/* React reads form.id to associate the clicked submit button with its form. */}
+      <input type="hidden" name="adminAction" value={action} />
+      <input type="hidden" name="recordId" value={id ?? ""} />
       <fieldset disabled={pending} className={styles.stack}>
         {children}
       </fieldset>
-      {state.error && (
+      {error && (
         <div role="alert" className={styles.message}>
-          {state.error}
+          {error}
         </div>
       )}
-      {state.message && (
+      {state?.message && (
         <div role="status" className={styles.success}>
           {state.message}
         </div>
@@ -70,7 +94,7 @@ export function LoginForm() {
           required
         />
       </label>
-      {state.error && (
+      {state?.error && (
         <div role="alert" className={styles.message}>
           {state.error}
         </div>
@@ -242,7 +266,7 @@ export function ProductEditor({ data }: { data: Editor }) {
   const [type, setType] = useState(product?.type_id ?? "")
   const [upgrade, setUpgrade] = useState(false)
   const [values, setValues] = useState(product?.spec_values ?? {})
-  const [count, setCount] = useState(Math.max(1, data.items.length))
+  const { pricing } = data
   const [photoPreview, setPhotoPreview] = useState<string>()
 
   useEffect(() => {
@@ -259,7 +283,6 @@ export function ProductEditor({ data }: { data: Editor }) {
       categories.filter((record) => record.parent_category_id === id)
     ),
   ]
-  if (categoryLevels.length === 1) categoryLevels.push([])
   const breadcrumb = [...trail.map(({ name }) => name), title.trim()]
     .filter(Boolean)
     .join(" / ")
@@ -303,17 +326,16 @@ export function ProductEditor({ data }: { data: Editor }) {
       ...(product?.display.thumbnail ? [product.display.thumbnail] : []),
     ])
   )
-  const items = Array.from({ length: count }, (_, index) => data.items[index])
   return (
-    <Form
-      action="product"
-      id={product?.id}
-      onReset={() => setPhotoPreview(undefined)}
-    >
+    <Form action="product" id={product?.id}>
       <input type="hidden" name="spec_values" value={JSON.stringify(values)} />
-      <input type="hidden" name="itemCount" value={count} />
       <input type="hidden" name="revision" value={product?.revision ?? 0} />
       <input type="hidden" name="category" value={category} />
+      <input
+        type="hidden"
+        name="initialQuantity"
+        value={pricing?.quantity ?? 0}
+      />
       <div className={styles.panel}>
         <h2>Product details</h2>
         <div className={styles.grid}>
@@ -402,22 +424,15 @@ export function ProductEditor({ data }: { data: Editor }) {
         <h2>Product classification</h2>
         <div className={styles.grid}>
           {categoryLevels.map((options, level) => {
-            if (level > 1 && options.length === 0) return null
+            if (level > 0 && options.length === 0) return null
             const parent = trail[level - 1]
             const label =
               level === 0
                 ? "Category"
                 : level === 1
-                ? "Subcategory"
-                : `Subcategory level ${level + 1}`
-            const prompt =
-              level === 0
-                ? "Choose a category"
-                : !parent
-                ? "Choose a category first"
-                : options.length
-                ? "Choose a subcategory"
-                : "No subcategories"
+                ? "Subcategory (optional)"
+                : `Level ${level + 1} subcategory (optional)`
+            const prompt = level === 0 ? "Choose a category" : "No subcategory"
             const id = `${categoryFieldId}-${level}`
             return (
               <div className={styles.field} key={level}>
@@ -520,145 +535,99 @@ export function ProductEditor({ data }: { data: Editor }) {
         </details>
       )}
       <div className={styles.panel}>
-        <h2>Sellable items and sourcing</h2>
-        {items.map((item, index) => {
-          const prefix = `item-${index}-`
-          return (
-            <fieldset className={styles.panel} key={item?.id ?? index}>
-              <legend>{item?.title || `Sellable item ${index + 1}`}</legend>
+        <h2>Pricing, stock and shipping</h2>
+        <div className={styles.stack}>
+          <div className={styles.grid}>
+            <Input
+              label="Price (USD)"
+              name="price"
+              initial={
+                pricing?.price_cents
+                  ? (pricing.price_cents / 100).toFixed(2)
+                  : ""
+              }
+            />
+            <label>
+              Quantity
               <input
-                type="hidden"
-                name={prefix + "id"}
-                value={item?.id ?? ""}
+                type="number"
+                name="quantity"
+                min={0}
+                step={1}
+                required
+                defaultValue={pricing?.quantity ?? 0}
               />
-              <div className={styles.grid}>
+            </label>
+            <label>
+              Supplier
+              <select
+                name="supplier_id"
+                defaultValue={pricing?.supplier_id ?? ""}
+              >
+                <option value="">Choose a supplier</option>
+                {suppliers.map((supplier) => (
+                  <option key={supplier.id} value={supplier.id}>
+                    {supplier.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className={styles.grid}>
+            <Input
+              label="Packed weight (g)"
+              type="number"
+              name="weight"
+              initial={pricing?.parcel?.weight}
+            />
+            <Input
+              label="Packed length (cm)"
+              type="number"
+              name="length"
+              initial={pricing?.parcel?.length}
+            />
+            <Input
+              label="Packed width (cm)"
+              type="number"
+              name="width"
+              initial={pricing?.parcel?.width}
+            />
+            <Input
+              label="Packed height (cm)"
+              type="number"
+              name="height"
+              initial={pricing?.parcel?.height}
+            />
+          </div>
+          <details
+            className={styles.originOverride}
+            open={!!pricing?.origin_override}
+          >
+            <summary>Ship-from location override</summary>
+            <div className={styles.grid}>
+              {[
+                ["Contact first name", "override_first", "first_name"],
+                ["Contact last name", "override_last", "last_name"],
+                [
+                  "Street (blank uses supplier address)",
+                  "override_street",
+                  "address_1",
+                ],
+                ["Suite", "override_suite", "address_2"],
+                ["City", "override_city", "city"],
+                ["State", "override_state", "province"],
+                ["ZIP code", "override_zip", "postal_code"],
+              ].map(([label, name, addressKey]) => (
                 <Input
-                  label="Item title"
-                  name={prefix + "title"}
-                  initial={item?.title}
+                  key={name}
+                  label={label}
+                  name={name}
+                  initial={pricing?.origin_override?.[addressKey]}
                 />
-                <Input
-                  label="Manufacturer part number"
-                  name={prefix + "part_number"}
-                  initial={item?.part_number}
-                />
-                <Input
-                  label="Price (USD)"
-                  name={prefix + "price"}
-                  initial={
-                    item?.price_cents ? (item.price_cents / 100).toFixed(2) : ""
-                  }
-                />
-                <label>
-                  Supplier
-                  <select
-                    name={prefix + "supplier_id"}
-                    defaultValue={item?.supplier_id ?? ""}
-                  >
-                    <option value="">Choose a supplier</option>
-                    {suppliers.map((supplier) => (
-                      <option key={supplier.id} value={supplier.id}>
-                        {supplier.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <details>
-                  <summary>Ship-from location override</summary>
-                  <div className={styles.stack}>
-                    {[
-                      ["Contact first name", "override_first", "first_name"],
-                      ["Contact last name", "override_last", "last_name"],
-                      [
-                        "Street (blank uses supplier address)",
-                        "override_street",
-                        "address_1",
-                      ],
-                      ["Suite", "override_suite", "address_2"],
-                      ["City", "override_city", "city"],
-                      ["State", "override_state", "province"],
-                      ["ZIP code", "override_zip", "postal_code"],
-                    ].map(([label, name, addressKey]) => (
-                      <Input
-                        key={name}
-                        label={label}
-                        name={prefix + name}
-                        initial={item?.origin_override?.[addressKey]}
-                      />
-                    ))}
-                  </div>
-                </details>
-                <Input
-                  label="Packed weight (g)"
-                  type="number"
-                  name={prefix + "weight"}
-                  initial={item?.parcel?.weight}
-                />
-                <Input
-                  label="Packed length (cm)"
-                  type="number"
-                  name={prefix + "length"}
-                  initial={item?.parcel?.length}
-                />
-                <Input
-                  label="Packed width (cm)"
-                  type="number"
-                  name={prefix + "width"}
-                  initial={item?.parcel?.width}
-                />
-                <Input
-                  label="Packed height (cm)"
-                  type="number"
-                  name={prefix + "height"}
-                  initial={item?.parcel?.height}
-                />
-                <Input
-                  label="Confirmed quantity"
-                  type="number"
-                  name={prefix + "confirmed_quantity"}
-                  initial={item?.confirmed_quantity ?? 0}
-                />
-                <Input
-                  label="Confirmation expires (UTC)"
-                  type="datetime-local"
-                  name={prefix + "confirmed_until"}
-                  initial={
-                    item?.confirmed_until
-                      ? new Date(item.confirmed_until)
-                          .toISOString()
-                          .slice(0, 16)
-                      : ""
-                  }
-                />
-                <Input
-                  label="Lead time (days)"
-                  type="number"
-                  name={prefix + "lead_days"}
-                  initial={item?.lead_days}
-                />
-                <label>
-                  <input
-                    type="checkbox"
-                    name={prefix + "reconfirm"}
-                    defaultChecked={!item}
-                  />
-                  Confirm supplier availability
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
-                    name={prefix + "active"}
-                    defaultChecked={item?.active ?? true}
-                  />
-                  Active sellable item
-                </label>
-              </div>
-            </fieldset>
-          )
-        })}
-        <button type="button" onClick={() => setCount(count + 1)}>
-          Add sellable item
-        </button>
+              ))}
+            </div>
+          </details>
+        </div>
       </div>
       <div className={styles.row}>
         <button name="publish" value="true">

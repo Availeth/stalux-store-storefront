@@ -1,12 +1,13 @@
 import "server-only"
-import { database, one, rows } from "./db"
+import { database, rows } from "./db"
 
 type Message = { to: string; subject: string; text: string }
 
 export async function deliverNotifications() {
   const key = process.env.RESEND_API_KEY
   const from = process.env.STALUX_FROM_EMAIL
-  if (!key || !from) throw new Error("Transactional email is not configured")
+  // Keep notifications in the outbox without claiming them until a sender is connected.
+  if (!key?.trim() || !from?.trim()) return []
   const jobs = await rows<{ id: string; payload: Message }>(`
     update commerce.outbox set available_at=now()+interval '5 minutes',attempts=attempts+1
     where id in (select id from commerce.outbox where sent_at is null and available_at<=now()

@@ -39,6 +39,124 @@ const ProductTabs = load(
   }
 ).default
 
+test("admin product forms handle empty responses and preserve the submit button", (t) => {
+  let result
+  let submitted
+  const { Form, LoginForm } = load("src/app/admin/forms.tsx", {
+    react: {
+      startTransition: (run) => run(),
+      useActionState: () => [
+        result,
+        (data) => {
+          submitted = data
+        },
+        false,
+      ],
+    },
+    "./actions": {},
+    "./admin.module.css": { default: {} },
+    "@lib/commerce/specifications/model": {},
+    "@lib/commerce/specifications/defaults": {},
+    "@lib/util/product-handle": {},
+  })
+  const render = () => Form({ action: "product", children: "Publish product" })
+  const editor = render()
+  const missing = renderToStaticMarkup(editor)
+  assert.doesNotMatch(missing, /name="(?:id|action)"/)
+  assert.match(missing, /name="recordId"/)
+  assert.match(missing, /role="alert"/)
+  assert.match(missing, /didn’t confirm/)
+  assert.doesNotMatch(missing, /role="status"/)
+  assert.doesNotThrow(() => renderToStaticMarkup(LoginForm()))
+  t.mock.method(global, "FormData", function (form, button) {
+    this.intent = button.value
+  })
+  for (const value of ["true", "false"]) {
+    let prevented = false
+    editor.props.onSubmit({
+      preventDefault: () => (prevented = true),
+      nativeEvent: { submitter: { value } },
+    })
+    assert.equal(prevented, true)
+    assert.equal(submitted.intent, value)
+  }
+  result = { error: "Select a category before publishing." }
+  assert.match(renderToStaticMarkup(render()), /Select a category/)
+  result = { message: "Saved" }
+  const success = renderToStaticMarkup(render())
+  assert.match(success, /role="status"/)
+  assert.doesNotMatch(success, /role="alert"/)
+})
+
+test("editor keeps the selected category when deeper levels are optional", () => {
+  const { createElement } = require("react")
+  const model = load("src/lib/commerce/specifications/model.ts")
+  const { ProductEditor } = load("src/app/admin/forms.tsx", {
+    "./actions": { writeAdmin: async () => ({}) },
+    "./admin.module.css": { default: {} },
+    "@lib/commerce/specifications/model": model,
+    "@lib/commerce/specifications/defaults": load(
+      "src/lib/commerce/specifications/defaults.ts",
+      { "./model": model }
+    ),
+    "@lib/util/product-handle": load("src/lib/util/product-handle.ts"),
+  })
+  const categories = [
+    { id: "root", name: "Automation", handle: "automation" },
+    {
+      id: "motors",
+      name: "Motors",
+      handle: "motors",
+      parent_category_id: "root",
+    },
+    {
+      id: "servo",
+      name: "Servo",
+      handle: "servo",
+      parent_category_id: "motors",
+    },
+  ].map((category) => ({ ...category, visible: true }))
+  const render = (category_id) =>
+    renderToStaticMarkup(
+      createElement(ProductEditor, {
+        data: {
+          product: { id: "demo", title: "Test part", category_id, display: {} },
+          categories,
+          templates: [],
+          pricing: { price_cents: 12550, quantity: 6 },
+          suppliers: [],
+        },
+      })
+    )
+  const root = render("root")
+  assert.match(root, /Pricing, stock and shipping/)
+  assert.match(root, /name="quantity"[^>]*value="6"/)
+  assert.match(root, /name="price"[^>]*value="125.50"/)
+  for (const name of [
+    "price",
+    "supplier_id",
+    "quantity",
+    "weight",
+    "length",
+    "width",
+    "height",
+    "override_street",
+  ]) {
+    assert.equal(root.split(`name="${name}"`).length, 2)
+  }
+  assert.doesNotMatch(
+    root,
+    /sellable item|itemCount|item title|manufacturer part number|lead time|confirmed quantity|confirm supplier|confirmed_until/i
+  )
+  assert.match(root, /Subcategory \(optional\)/)
+  assert.match(root, /name="category" value="root"/)
+  assert.match(root, /Automation \/ Test part/)
+  const child = render("motors")
+  assert.match(child, /Level 3 subcategory \(optional\)/)
+  assert.match(child, /name="category" value="motors"/)
+  assert.match(child, /Automation \/ Motors \/ Test part/)
+})
+
 const metadata = {
   manufacturer_model: "Previous model",
   wiring_url: "https://example.test/wiring.pdf",

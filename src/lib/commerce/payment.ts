@@ -25,8 +25,10 @@ import {
   createPayPalOrder,
   getPayPalOrder,
   PayPalOrder,
-  requirePayPalCheckoutConfiguration,
+  formattedCents,
+  checkPayPalWebhook,
 } from "./paypal"
+import { paymentBlocker } from "./readiness"
 import { centsFromDecimal, validParcel } from "./shippo"
 
 type Attempt = {
@@ -47,6 +49,10 @@ const activeAttempt = (cartId: string, db: Connection = database()) =>
 
 export async function beginPayment(id: string) {
   await requireCartCookie(id)
+  // Never wait for provider I/O while holding a cart or inventory lock.
+  if (process.env.VERCEL_ENV === "production" && !paymentBlocker()) {
+    await checkPayPalWebhook()
+  }
   const attempt = await transaction(async (db) => {
     const cart = await loadCart(id, db, true)
     const existing = await activeAttempt(id, db)
@@ -56,9 +62,8 @@ export async function beginPayment(id: string) {
         expires(existing) > Date.now())
     )
       return existing
-    if (process.env.STALUX_CHECKOUT_ENABLED !== "true")
-      throw new CommerceError("Checkout is temporarily paused", 503)
-    requirePayPalCheckoutConfiguration()
+    const blocked = paymentBlocker()
+    if (blocked) throw new CommerceError(blocked, 503)
     if (existing) await releasePayment(id, db)
     const shipping = validateAddress(cart.shipping_address)
     const billing = validateAddress(cart.billing_address)
@@ -82,10 +87,12 @@ export async function beginPayment(id: string) {
       )
     ) {
       throw new CommerceError(
-        "One or more items no longer have confirmed supplier stock"
+        "There is no longer enough stock for one or more products"
       )
     }
     const totals = await calculateTotals(cart, items, quote.cents, true, db)
+    if (!Number.isSafeInteger(totals.total) || totals.total <= 0)
+      throw new CommerceError("Contact us for a quote for this order")
     const snapshot: PaymentSnapshot = {
       customerId: cart.customer_id,
       email: cart.email,
@@ -142,7 +149,16 @@ function matchingCapture(attempt: Attempt, order: PayPalOrder) {
   ) {
     throw new CommerceError("PayPal order reference does not match", 409)
   }
-  if (!captures.length) return undefined
+  if (!captures.length) {
+    if (
+      order.status === "APPROVED" &&
+      (unit.amount?.currency_code !== "USD" ||
+        centsFromDecimal(unit.amount.value) !== attempt.snapshot.totals.total)
+    ) {
+      throw new CommerceError("PayPal approval amount does not match", 409)
+    }
+    return undefined
+  }
   const capture = captures[0]
   if (
     captures.length !== 1 ||
@@ -233,7 +249,21 @@ async function finalize(attempt: Attempt, order: PayPalOrder) {
         {
           to: email,
           subject: `Stalux order #${saved.display_id}`,
-          text: `We received your payment for order #${saved.display_id}. We'll email you when each shipment is dispatched.`,
+          text: [
+            `We received your payment for Stalux order #${saved.display_id}.`,
+            ...items.map(
+              (item) =>
+                `${item.quantity} × ${item.product_title}` +
+                (item.part_number ? ` (${item.part_number})` : "")
+            ),
+            `Subtotal $${formattedCents(totals.subtotal)}`,
+            `Discount $${formattedCents(totals.discount)}`,
+            `Shipping $${formattedCents(totals.shipping)}`,
+            `Tax $${formattedCents(totals.tax)}`,
+            `Paid via PayPal · USD $${formattedCents(totals.total)}`,
+            "We'll email you when each shipment is dispatched.",
+            "For help, email request@staluxautomation.com with your order number.",
+          ].join("\n"),
         },
       ]
     )

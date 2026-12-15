@@ -45,8 +45,8 @@ const MobileActions: React.FC<MobileActionsProps> = ({
     }
     const { variantPrice, cheapestPrice } = price
 
-    return variantPrice || cheapestPrice || null
-  }, [price])
+    return variant ? variantPrice : cheapestPrice
+  }, [price, variant])
 
   const hasMultipleVariants = (product.variants?.length ?? 0) > 1
 
@@ -95,7 +95,7 @@ const MobileActions: React.FC<MobileActionsProps> = ({
                   </span>
                 </div>
               ) : (
-                <div></div>
+                <span>Price on request</span>
               )}
             </div>
             <div className="w-full space-y-3">

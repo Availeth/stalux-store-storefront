@@ -108,6 +108,12 @@ export default async function PaginatedProducts({
           className="mt-6 inline-block bg-[#a51634] px-4 py-3 text-sm font-semibold text-white hover:bg-[#870f29]"
         >
           Browse all products
+        </LocalizedClientLink>{" "}
+        <LocalizedClientLink
+          href="/contact?topic=quote"
+          className="inline-block px-4 py-3 text-sm font-semibold underline"
+        >
+          Request a part by number
         </LocalizedClientLink>
       </div>
     )

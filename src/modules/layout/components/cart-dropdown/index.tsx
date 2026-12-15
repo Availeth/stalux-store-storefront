@@ -222,6 +222,7 @@ export default function CartDropdown({
                           {item.title}
                         </LocalizedClientLink>
                         {item.variant?.title &&
+                          item.variant.title !== item.title &&
                           item.variant.title !== "Default Variant" && (
                             <p
                               data-testid="cart-item-variant"

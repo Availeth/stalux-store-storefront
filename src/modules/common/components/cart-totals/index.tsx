@@ -8,6 +8,7 @@ type CartTotalsProps = {
     total?: number | null
     subtotal?: number | null
     tax_total?: number | null
+    tax_configured?: boolean
     currency_code: string
     item_subtotal?: number | null
     shipping_subtotal?: number | null
@@ -72,14 +73,25 @@ const CartTotals: React.FC<CartTotalsProps> = ({ totals }) => {
         )}
         <div className="flex justify-between">
           <span className="flex gap-x-1 items-center ">Taxes</span>
-          <span data-testid="cart-taxes" data-value={tax_total || 0}>
-            {convertToLocale({ amount: tax_total ?? 0, currency_code })}
+          <span
+            data-testid="cart-taxes"
+            data-value={
+              totals.tax_configured === false ? undefined : tax_total ?? 0
+            }
+          >
+            {totals.tax_configured === false
+              ? "Pending destination check"
+              : convertToLocale({ amount: tax_total ?? 0, currency_code })}
           </span>
         </div>
       </div>
       <div className="h-px w-full border-b border-gray-200 my-4" />
       <div className="flex items-center justify-between text-ui-fg-base mb-2 txt-medium ">
-        <span>Total</span>
+        <span>
+          {totals.tax_configured === false || !shipping_methods?.length
+            ? "Estimated total"
+            : "Total"}
+        </span>
         <span
           className="txt-xlarge-plus"
           data-testid="cart-total"

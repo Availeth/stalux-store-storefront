@@ -102,14 +102,16 @@ export default function ProductActions({
   if (selectedVariant) {
     availability = "In Stock"
     if (exceedsStock) {
-      availability = selectedVariant.metadata?.availability_unconfirmed
-        ? "Check availability"
-        : selectedVariant.allow_backorder ? "Backorder" : "Out of Stock"
+      availability = selectedVariant.allow_backorder
+        ? "Backorder"
+        : "Out of Stock"
     }
   }
 
   const optionsDisabled = !!disabled || isAdding
-  const purchaseDisabled = optionsDisabled || !selectedVariant || orderLimit < 1
+  const quoteOnly =
+    selectedVariant && (orderLimit < 1 || !selectedVariant.calculated_price)
+  const purchaseDisabled = optionsDisabled || !selectedVariant || !!quoteOnly
 
   const handleQuantityChange = (next: number | "") => {
     if (next !== "" && !Number.isSafeInteger(next)) return
@@ -150,6 +152,13 @@ export default function ProductActions({
 
   const purchaseControls: PurchaseControlsProps = {
     availability,
+    quotePart: quoteOnly
+      ? String(
+          selectedVariant.metadata?.manufacturer_part_number ||
+            selectedVariant.sku ||
+            product.title
+        )
+      : undefined,
     quantity,
     maxQuantity,
     onQuantityChange: handleQuantityChange,
@@ -183,11 +192,12 @@ export default function ProductActions({
           )}
 
           <ProductPrice product={product} variant={selectedVariant} />
-          {typeof selectedVariant?.metadata?.manufacturer_part_number === "string" && (
-            <p className="mt-2 text-sm">Manufacturer part number {selectedVariant.metadata.manufacturer_part_number}</p>
-          )}
-          {typeof selectedVariant?.metadata?.lead_days === "number" && (
-            <p className="mt-1 text-sm">Supplier lead time {selectedVariant.metadata.lead_days} days</p>
+          {typeof selectedVariant?.metadata?.manufacturer_part_number ===
+            "string" && (
+            <p className="mt-2 text-sm">
+              Manufacturer part number{" "}
+              {selectedVariant.metadata.manufacturer_part_number}
+            </p>
           )}
 
           <div className="mt-6">
@@ -198,7 +208,7 @@ export default function ProductActions({
           </div>
 
           <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#5b4040]">
-            Secure checkout • Global dispatch • OEM support
+            US delivery • Technical support
           </p>
         </div>
 

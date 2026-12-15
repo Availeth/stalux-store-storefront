@@ -3,7 +3,7 @@
   "version": "1.0.3",
   "private": true,
   "engines": {
-    "node": "24.x"
+    "node": "26.x"
   },
   "author": "Kasper Fabricius Kristensen <kasper@medusajs.com> & Victor Gerbrands <victor@medusajs.com> (https://www.medusajs.com)",
   "description": "Next.js Starter to be used with Medusa V2",
@@ -44,7 +44,7 @@
     "@medusajs/types": "latest",
     "@medusajs/ui-preset": "latest",
     "@types/lodash": "^4.14.195",
-    "@types/node": "17.0.21",
+    "@types/node": "26.6.12",
     "@types/pg": "^8.11.0",
     "@types/react": "19.0.3",
     "@types/react-dom": "19.0.3",

@@ -39,6 +39,8 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
   const router = useRouter()
   const pathname = usePathname()
   const isOpen = searchParams.get("step") === "delivery"
+  const blocker = cart.metadata?.payment_blocker
+  const expires = cart.metadata?.quote_expires
   const addressError = shippingAddressError(cart.shipping_address)
   const selectedMethod = cart.shipping_methods?.at(-1)
   const selectedId = selectedMethod?.shipping_option_id
@@ -47,6 +49,7 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
   const hasCurrentRate =
     typeof selectedRate === "number" && selectedMethod?.amount === selectedRate
   const canContinue =
+    !blocker &&
     !!selectedOption &&
     !selectedOption.insufficient_inventory &&
     hasCurrentRate &&
@@ -54,6 +57,15 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
     !pendingId &&
     !addressError &&
     !listError
+
+  useEffect(() => {
+    if (!isOpen || typeof expires !== "number") return
+    const timer = window.setTimeout(() => {
+      router.refresh()
+      setAttempt((value) => value + 1)
+    }, Math.max(0, expires - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [isOpen, expires, router])
 
   // CheckoutForm remounts this component when the address or cart contents change.
   // Ignore results from a previous attempt or an unmounted cart snapshot.
@@ -65,7 +77,7 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
     setError(null)
 
     async function loadRates() {
-      if (addressError) {
+      if (!isOpen || addressError || cart.payment_collection) {
         setIsLoadingPrices(false)
         return
       }
@@ -111,7 +123,7 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
     return () => {
       cancelled = true
     }
-  }, [cart.id, addressError, attempt])
+  }, [cart.id, addressError, attempt, isOpen, cart.payment_collection])
 
   const handleSelect = useCallback(
     async (id: string) => {
@@ -155,7 +167,8 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
       !automaticId ||
       typeof automaticRate !== "number" ||
       (selectedId === automaticId && hasCurrentRate)
-    ) return
+    )
+      return
 
     const key = JSON.stringify([automaticId, automaticRate, attempt])
     if (automaticAttempt.current === key) return
@@ -186,7 +199,7 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
           Delivery
           {!isOpen && selectedMethod && <CheckCircleSolid />}
         </Heading>
-        {!isOpen && cart.shipping_address && (
+        {!isOpen && cart.shipping_address && !cart.payment_collection && (
           <Text>
             <button
               onClick={() =>
@@ -200,7 +213,11 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
           </Text>
         )}
       </div>
-      {isOpen ? (
+      {isOpen && cart.payment_collection ? (
+        <Button onClick={() => router.push(pathname + "?step=review")}>
+          Return to review
+        </Button>
+      ) : isOpen ? (
         <>
           {options.length > 0 && !soleCalculatedOption && (
             <Text className="mb-4">Choose a shipping or pickup method.</Text>
@@ -254,10 +271,16 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
                         >
                           <div className="flex items-center gap-x-4">
                             <MedusaRadio
-                              checked={selectedId === option.id && hasCurrentRate}
+                              checked={
+                                selectedId === option.id && hasCurrentRate
+                              }
                             />
                             <div>
-                              <span>{option.name}</span>
+                              <span>
+                                {hasCurrentRate && selectedId === option.id
+                                  ? selectedMethod?.name
+                                  : option.name}
+                              </span>
                               {option.service_zone?.fulfillment_set?.type ===
                                 "pickup" &&
                                 location && (
@@ -320,6 +343,20 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
                   </Button>
                 )}
             </div>
+          )}
+          {hasCurrentRate && (
+            <Text className="text-ui-fg-subtle">
+              Each unit is quoted as a separate parcel. Rates refresh after 10
+              minutes.
+            </Text>
+          )}
+          {typeof blocker === "string" && (
+            <p role="status" className="mt-3 text-sm">
+              {blocker}{" "}
+              <a className="underline" href="/us/contact">
+                Get help
+              </a>
+            </p>
           )}
           <div role="alert">
             <ErrorMessage

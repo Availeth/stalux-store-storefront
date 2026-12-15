@@ -42,6 +42,18 @@ const Payment = ({
 
   const isOpen = searchParams.get("step") === "payment"
 
+  const blocker = cart.metadata?.payment_blocker
+  const needsRate = !cart.shipping_methods?.length
+  useEffect(() => {
+    const expires = cart.metadata?.quote_expires
+    if (!isOpen || activeSession || typeof expires !== "number") return
+    const timer = window.setTimeout(
+      () => router.refresh(),
+      Math.max(0, expires - Date.now())
+    )
+    return () => window.clearTimeout(timer)
+  }, [cart.metadata?.quote_expires, isOpen, activeSession, router])
+
   const setPaymentMethod = async (method: string) => {
     setError(null)
     setSelectedPaymentMethod(method)
@@ -84,9 +96,14 @@ const Payment = ({
         activeSession?.provider_id === selectedPaymentMethod
 
       if (!checkActiveSession) {
-        await initiatePaymentSession(cart, {
+        const result = await initiatePaymentSession(cart, {
           provider_id: selectedPaymentMethod,
         })
+        if (result.error) {
+          setError(result.error)
+          router.refresh()
+          return
+        }
       }
 
       if (!shouldInputCard) {
@@ -158,34 +175,50 @@ const Payment = ({
       </div>
       <div>
         <div className={isOpen ? "block" : "hidden"}>
-          {!paidByGiftcard && availablePaymentMethods?.length && (
-            <>
-              <RadioGroup
-                value={selectedPaymentMethod}
-                onChange={(value: string) => setPaymentMethod(value)}
-              >
-                {availablePaymentMethods.map((paymentMethod) => (
-                  <div key={paymentMethod.id}>
-                    {isStripeLike(paymentMethod.id) ? (
-                      <StripeCardContainer
-                        paymentProviderId={paymentMethod.id}
-                        selectedPaymentOptionId={selectedPaymentMethod}
-                        paymentInfoMap={paymentInfoMap}
-                        setCardBrand={setCardBrand}
-                        setError={setError}
-                        setCardComplete={setCardComplete}
-                      />
-                    ) : (
-                      <PaymentContainer
-                        paymentInfoMap={paymentInfoMap}
-                        paymentProviderId={paymentMethod.id}
-                        selectedPaymentOptionId={selectedPaymentMethod}
-                      />
-                    )}
-                  </div>
-                ))}
-              </RadioGroup>
-            </>
+          {needsRate ? (
+            <button
+              className="underline"
+              onClick={() => router.push(pathname + "?step=delivery")}
+            >
+              Get a current shipping rate
+            </button>
+          ) : blocker || !availablePaymentMethods.length ? (
+            <p role="status">
+              {blocker || "Payment is temporarily unavailable."}{" "}
+              <a href="/us/contact" className="underline">
+                Contact Stalux
+              </a>
+            </p>
+          ) : (
+            !paidByGiftcard && (
+              <>
+                <RadioGroup
+                  value={selectedPaymentMethod}
+                  onChange={(value: string) => setPaymentMethod(value)}
+                >
+                  {availablePaymentMethods.map((paymentMethod) => (
+                    <div key={paymentMethod.id}>
+                      {isStripeLike(paymentMethod.id) ? (
+                        <StripeCardContainer
+                          paymentProviderId={paymentMethod.id}
+                          selectedPaymentOptionId={selectedPaymentMethod}
+                          paymentInfoMap={paymentInfoMap}
+                          setCardBrand={setCardBrand}
+                          setError={setError}
+                          setCardComplete={setCardComplete}
+                        />
+                      ) : (
+                        <PaymentContainer
+                          paymentInfoMap={paymentInfoMap}
+                          paymentProviderId={paymentMethod.id}
+                          selectedPaymentOptionId={selectedPaymentMethod}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </RadioGroup>
+              </>
+            )
           )}
 
           {paidByGiftcard && (
@@ -213,6 +246,8 @@ const Payment = ({
             onClick={handleSubmit}
             isLoading={isLoading}
             disabled={
+              Boolean(blocker) ||
+              needsRate ||
               (isStripeLike(selectedPaymentMethod) && !cardComplete) ||
               (!selectedPaymentMethod && !paidByGiftcard)
             }
@@ -255,7 +290,7 @@ const Payment = ({
                   <Text>
                     {isStripeLike(selectedPaymentMethod) && cardBrand
                       ? cardBrand
-                      : "Another step will appear"}
+                      : "Approve in PayPal at review"}
                   </Text>
                 </div>
               </div>

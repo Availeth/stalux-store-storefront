@@ -202,7 +202,14 @@ export default function StaluxHome({
           ) : (
             <div className="rounded-xl bg-white p-8">
               <p className="text-sm font-medium text-[#5b4040]">
-                No featured products are available in the current region.
+                Looking for a specific part?{" "}
+                <Link
+                  href={withCountryCode(countryCode, "/contact?topic=quote")}
+                  className="font-semibold underline"
+                >
+                  Request pricing and availability
+                </Link>
+                .
               </p>
             </div>
           )}
@@ -317,13 +324,16 @@ export default function StaluxHome({
               </p>
               <div className="mt-8 flex flex-wrap gap-3">
                 <Link
-                  href={withCountryCode(countryCode, "/account")}
+                  href={withCountryCode(countryCode, "/contact?topic=quote")}
                   className="inline-flex rounded-md bg-white px-6 py-3 text-xs font-black uppercase tracking-[0.2em] text-[#c41e3a] transition hover:bg-[#f3f3f6]"
                 >
                   Request Quote
                 </Link>
                 <Link
-                  href={withCountryCode(countryCode, "/account")}
+                  href={withCountryCode(
+                    countryCode,
+                    "/contact?topic=technical"
+                  )}
                   className="inline-flex rounded-md border border-white/30 px-6 py-3 text-xs font-black uppercase tracking-[0.2em] text-white transition hover:bg-white/10"
                 >
                   Technical Support

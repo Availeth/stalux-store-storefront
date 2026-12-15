@@ -248,12 +248,15 @@ export async function initiatePaymentSession(
 
   return sdk.store.payment
     .initiatePaymentSession(cart, data, {}, headers)
-    .then(async (resp) => {
+    .then(async () => {
       const cartCacheTag = await getCacheTag("carts")
       revalidateTag(cartCacheTag)
-      return resp
+      return { error: null }
     })
-    .catch(medusaError)
+    .catch(() => ({
+      error:
+        "We couldn't start payment. Check the shipping rate and try again, or contact Stalux.",
+    }))
 }
 
 export async function applyPromotions(codes: string[]) {
@@ -385,7 +388,9 @@ export async function setAddresses(currentState: unknown, formData: FormData) {
         first_name: formData.get("billing_address.first_name"),
         last_name: formData.get("billing_address.last_name"),
         address_1: formData.get("billing_address.address_1"),
-        address_2: "",
+        address_2: String(
+          formData.get("billing_address.address_2") || ""
+        ).trim(),
         company: formData.get("billing_address.company"),
         postal_code: formData.get("billing_address.postal_code"),
         city: formData.get("billing_address.city"),

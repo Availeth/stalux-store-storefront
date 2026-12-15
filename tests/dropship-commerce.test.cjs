@@ -47,6 +47,8 @@ const originalLoad = Module._load
 Module._load = function (request, parent, isMain) {
   if (request === "pg") return { Pool: TestPool }
   if (request === "server-only") return {}
+  if (request === "next/cache")
+    return { revalidateTag() {}, revalidatePath() {} }
   if (request === "next/headers")
     return {
       cookies: async () => ({
@@ -92,6 +94,7 @@ const {
   updatePurchaseOrder,
 } = require("../src/lib/commerce/orders.ts")
 const {
+  catalogEditor,
   saveCategory,
   saveProduct,
   saveSupplier,
@@ -127,7 +130,10 @@ const fakeEnvironment = {
   NEXT_PUBLIC_SUPABASE_URL: "https://test.supabase.invalid",
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "test",
   STALUX_CHECKOUT_ENABLED: "true",
-  SHIPPO_API_TOKEN: "test",
+  SHIPPO_API_TOKEN: "shippo_live_fixture",
+  RESEND_API_KEY: "test",
+  STALUX_FROM_EMAIL: "test@example.com",
+  CRON_SECRET: "worker-fixture",
   PAYPAL_ENVIRONMENT: "live",
   PAYPAL_CLIENT_ID: "test",
   NEXT_PUBLIC_PAYPAL_CLIENT_ID: "test",
@@ -172,8 +178,8 @@ before(async () => {
     )
   }
   for (const entry of [
-    ["i1", "p1", "M1", 20000, "s1", 1, new Date(Date.now() + 3600000)],
-    ["i2", "p2", "S1", 10000, "s2", 10, new Date(Date.now() + 3600000)],
+    ["i1", "p1", "M1", 20000, "s1", 1, null],
+    ["i2", "p2", "S1", 10000, "s2", 10, null],
     ["i3", "p3", "S2", 10000, "s2", 10, new Date(Date.now() - 3600000)],
   ]) {
     await db.query(
@@ -327,6 +333,43 @@ test("password sign-in grants only the permissions of the current staff role", a
 
   await db.query("insert into commerce.staff values ($1,'catalog')", [user.id])
   assert.equal((await staffAccess("catalog")).user_id, user.id)
+  const { writeAdmin } = require("../src/app/admin/actions.ts")
+  const productForm = new FormData()
+  productForm.set("adminAction", "product")
+  productForm.set("recordId", "p1")
+  for (const intents of [[], ["invalid"], ["true", "false"]]) {
+    productForm.delete("publish")
+    for (const intent of intents) productForm.append("publish", intent)
+    const result = await writeAdmin({}, productForm)
+    assert.match(result.error, /publish the product or save a draft/)
+  }
+  const fields = {
+    adminAction: "product",
+    title: "Single motor",
+    manufacturer: "Maker",
+    category: "taxonomy-bearings-bushings",
+    spec_values: "{}",
+    price: "123.45",
+    quantity: "0",
+    supplier_id: "s1",
+    weight: "500",
+    length: "12.5",
+    width: "10",
+    height: "8",
+    publish: "true",
+  }
+  const publish = new FormData()
+  for (const [key, value] of Object.entries(fields)) publish.set(key, value)
+  await assert.rejects(writeAdmin({}, publish), {
+    digest: /^NEXT_REDIRECT;[^;]+;\/admin\?section=products&id=/,
+  })
+  const [product] = (await catalogProducts({ handle: "single-motor" })).products
+  assert.equal(product.variants.length, 1)
+  assert.equal(product.variants[0].inventory_quantity, 0)
+  assert.equal(product.variants[0].calculated_price.calculated_amount, 123.45)
+  const { pricing } = await catalogEditor(product.id)
+  assert.equal(pricing.supplier_id, "s1")
+  assert.equal(pricing.parcel.length, 12.5)
   await assert.rejects(staffAccess("operations"), { status: 403 })
   await assert.rejects(staffAccess(), { status: 403 })
   await db.query("update commerce.staff set role='admin' where user_id=$1", [
@@ -335,29 +378,34 @@ test("password sign-in grants only the permissions of the current staff role", a
   assert.equal((await staffAccess()).user_id, user.id)
 })
 
-test("catalog filters at the database and ignores expired quantities", async () => {
+test("catalog and cart use stock regardless of legacy expiration dates", async () => {
   const available = await catalogProducts({
     voltage: "24v-dc",
     ip: "ip67",
     inStock: true,
-    limit: 1,
+    limit: 2,
     order: "price_asc",
   })
-  assert.equal(available.count, 1)
-  assert.deepEqual(
-    available.products.map((product) => product.id),
-    ["p2"]
-  )
+  assert.equal(available.count, 2)
+  assert.deepEqual(available.products.map((product) => product.id).sort(), [
+    "p2",
+    "p3",
+  ])
+  for (const { variants } of available.products) {
+    assert.equal(variants[0].inventory_quantity, 10)
+    assert.ok(!("availability_unconfirmed" in variants[0].metadata))
+  }
   assert.equal(
     (await catalogProducts({ inStock: true, limit: 1, offset: 10 })).count,
-    2
+    3
   )
   assert.equal((await catalogProducts({ q: "M1" })).products[0].id, "p1")
   assert.equal(
     (await catalogProducts({ category_id: ["taxonomy-motors"] })).count,
     1
   )
-  await assert.rejects(create([["i3", 1]]), /insufficient/)
+  await create([["i3", 1]])
+  await assert.rejects(create([["i3", 11]]), /insufficient/)
 })
 
 test("rejects incomplete PayPal configuration before creating a payment attempt", async () => {
@@ -412,7 +460,7 @@ test("uses both supplier origins, keeps a lost capture recoverable, and supports
   assert.equal(attempt.snapshot.totals.total, 44205)
   assert.equal((await beginPayment(first)).id, attempt.id)
   jar.set("stalux_cart", competing)
-  await assert.rejects(beginPayment(competing), /confirmed supplier stock/)
+  await assert.rejects(beginPayment(competing), /enough stock/)
   jar.set("stalux_cart", first)
   captureResponseLost = true
   await assert.rejects(completePayment(first), /PayPal/)
@@ -680,25 +728,32 @@ test("publishing pins specification versions and field validation runs on upgrad
     upgrade: false,
     publish: true,
     values: {},
-    items: [
-      {
-        id: "",
-        title: "Part",
-        part_number: "PIN-1",
-        price_cents: 5000,
-        supplier_id: "s1",
-        confirmed_quantity: 0,
-        confirmed_until: null,
-        lead_days: null,
-        parcel: { weight: 100, length: 1, width: 2, height: 3 },
-        active: true,
-      },
-    ],
+    pricing: {
+      price_cents: 5000,
+      supplier_id: "s1",
+      quantity: 5,
+      parcel: { weight: 100, length: 1, width: 2, height: 3 },
+    },
   }
-  const id = await saveProduct({ ...base, id: "" }, actor)
-  const item = (
-    await db.query("select id from commerce.items where product_id=$1", [id])
-  ).rows[0]
+  const draft = {
+    ...base,
+    id: "",
+    publish: false,
+    category: "",
+    pricing: { ...base.pricing, parcel: null },
+  }
+  const id = await saveProduct(draft, actor)
+  await assert.rejects(
+    saveProduct({ ...draft, id, publish: true }, actor),
+    /Select a category.*packed weight/
+  )
+  const saved = await db.query(
+    "select published,revision from commerce.products where id=$1",
+    [id]
+  )
+  assert.deepEqual(saved.rows, [{ published: false, revision: 0 }])
+  const edit = { ...base, id }
+  await saveProduct(edit, actor)
   await saveTemplate(
     {
       id: "common",
@@ -716,17 +771,17 @@ test("publishing pins specification versions and field validation runs on upgrad
     },
     actor
   )
-  const edit = { ...base, id, items: [{ ...base.items[0], id: item.id }] }
-  await saveProduct(edit, actor)
+  await saveProduct({ ...edit, revision: 1 }, actor)
   await assert.rejects(
-    saveProduct({ ...edit, revision: 1, upgrade: true }, actor),
+    saveProduct({ ...edit, revision: 2, upgrade: true }, actor),
     /Temperature/
   )
   await saveProduct(
-    { ...edit, revision: 1, upgrade: true, values: { temperature: 0 } },
+    { ...edit, revision: 2, upgrade: true, values: { temperature: 0 } },
     actor
   )
   const product = (await catalogProducts({ id })).products[0]
+  assert.equal(product.variants[0].inventory_quantity, 5)
   assert.equal(
     product.metadata.stalux_specifications.sections[0].fields[0].value,
     0
@@ -736,8 +791,8 @@ test("publishing pins specification versions and field validation runs on upgrad
 test("a supplier can ship different products from different origins under one purchase order", async () => {
   await db.query(
     `insert into commerce.items(id,product_id,manufacturer_key,part_number,title,price_cents,supplier_id,
-    origin_override,parcel,confirmed_quantity,confirmed_until)
-    values ('i-override','p2','maker','OVERRIDE-2','Second warehouse',10000,'s2',$1,$2,2,now()+interval '1 hour')`,
+    origin_override,parcel,confirmed_quantity)
+    values ('i-override','p2','maker','OVERRIDE-2','Second warehouse',10000,'s2',$1,$2,2)`,
     [
       { ...supplier, postal_code: "77001" },
       { weight: 900, length: 20, width: 15, height: 10 },
@@ -780,7 +835,12 @@ test("generates unique product handles and preserves saved URLs after title edit
     upgrade: false,
     publish: false,
     values: {},
-    items: [],
+    pricing: {
+      price_cents: null,
+      supplier_id: null,
+      parcel: null,
+      quantity: 0,
+    },
   }
   const first = await saveProduct(draft, actor)
   const second = await saveProduct(draft, actor)
@@ -799,7 +859,7 @@ test("generates unique product handles and preserves saved URLs after title edit
   )
 })
 
-test("publishes products at deep category levels with inherited specifications", async () => {
+test("publishes at any visible category level and inherits specifications", async () => {
   const actor = "11111111-1111-4111-8111-111111111111"
   const hierarchy = [
     ["servo-products", "Servo Products"],
@@ -861,40 +921,49 @@ test("publishes products at deep category levels with inherited specifications",
     upgrade: false,
     publish: true,
     values: { temperature: 0, "drive-voltage": 24 },
-    items: [
-      {
-        id: "",
-        title: "6K2-NK",
-        part_number: "6K2-NK",
-        price_cents: 20000,
-        supplier_id: "s1",
-        confirmed_quantity: 0,
-        confirmed_until: null,
-        lead_days: null,
-        parcel: { weight: 100, length: 1, width: 2, height: 3 },
-        active: true,
-      },
-    ],
+    pricing: {
+      price_cents: 20000,
+      supplier_id: "s1",
+      quantity: 0,
+      parcel: { weight: 100, length: 1, width: 2, height: 3 },
+    },
   }
-  await assert.rejects(
-    saveProduct({ ...product, category: "parker" }, actor),
-    /deepest visible subcategory/
-  )
   await assert.rejects(
     saveProduct({ ...product, type: "" }, actor),
     /applicable product type/
   )
-  const id = await saveProduct(product, actor)
-
+  const ids = []
+  for (const [category] of hierarchy) {
+    ids.push(
+      await saveProduct(
+        {
+          ...product,
+          category,
+          type: category === "servo-products" ? "" : product.type,
+        },
+        actor
+      )
+    )
+  }
   const categories = await catalogCategories({ limit: 100 })
-  const result = await catalogProducts({
-    category_id: getCategoryIds(categories, "servo-products"),
-  })
-  assert.deepEqual(
-    result.products.map((product) => product.id),
-    [id]
-  )
-  const published = result.products[0]
+  for (const [level, [category]] of hierarchy.entries()) {
+    const result = await catalogProducts({
+      category_id: getCategoryIds(categories, category),
+    })
+    assert.deepEqual(
+      result.products.map(({ id }) => id).sort(),
+      ids.slice(level).sort()
+    )
+    const direct = result.products.find(({ id }) => id === ids[level])
+    const { classification } = direct.metadata.stalux_specifications
+    assert.deepEqual(
+      getCategoryPath(categories, classification.subcategoryId).map(
+        ({ id }) => id
+      ),
+      hierarchy.slice(0, level + 1).map(([id]) => id)
+    )
+  }
+  const published = (await catalogProducts({ id: ids.at(-1) })).products[0]
   const specs = published.metadata.stalux_specifications
   assert.equal(specs.classification.typeId, "servo-drive")
   assert.equal(
@@ -918,6 +987,57 @@ test("publishes products at deep category levels with inherited specifications",
       "6K2-NK",
     ]
   )
+})
+
+test("adding a child keeps the parent's products and hidden branches cannot publish", async () => {
+  const actor = "11111111-1111-4111-8111-111111111111"
+  const parent = "taxonomy-motors"
+  const child = {
+    id: "specialty-motors",
+    handle: "specialty-motors",
+    name: "Specialty motors",
+    description: "",
+    parent,
+    visible: false,
+    rank: 0,
+    assignment: {},
+  }
+  await saveCategory(child, actor)
+  await saveCategory(
+    {
+      ...child,
+      id: "custom-motors",
+      handle: "custom-motors",
+      name: "Custom motors",
+      parent: child.id,
+      visible: true,
+    },
+    actor
+  )
+  const { products } = await catalogProducts({ category_id: [parent] })
+  assert.ok(products.some(({ id }) => id === "p1"))
+  for (const category of [child.id, "custom-motors"]) {
+    await assert.rejects(
+      saveProduct(
+        {
+          id: "",
+          title: "Hidden motor",
+          category,
+          publish: true,
+          type: "",
+          values: { temperature: 0 },
+          pricing: {
+            price_cents: null,
+            supplier_id: null,
+            parcel: null,
+            quantity: 0,
+          },
+        },
+        actor
+      ),
+      /visible category/
+    )
+  }
 })
 
 test("saves a supplier with only a ship-from location and uses it for rates", async () => {
@@ -944,7 +1064,9 @@ test("saves a supplier with only a ship-from location and uses it for rates", as
     actor
   )
   await saveSupplier(id, "", "", origin, actor)
-  const { rows: [saved] } = await db.query(
+  const {
+    rows: [saved],
+  } = await db.query(
     "select name,contact_email,origin from commerce.suppliers where id=$1",
     [id]
   )
@@ -954,13 +1076,352 @@ test("saves a supplier with only a ship-from location and uses it for rates", as
 
   await db.query(
     `insert into commerce.items(id,product_id,manufacturer_key,part_number,title,price_cents,supplier_id,
-    parcel,confirmed_quantity,confirmed_until)
-    values ('i-address-only','p1','maker','ADDR-ONLY','Warehouse item',10000,$1,$2,2,now()+interval '1 hour')`,
+    parcel,confirmed_quantity)
+    values ('i-address-only','p1','maker','ADDR-ONLY','Warehouse item',10000,$1,$2,2)`,
     [id, { weight: 900, length: 20, width: 15, height: 10 }]
   )
+  await saveSupplier(id, "", "", origin, actor)
   const cart = await create([["i-address-only", 1]])
   const quote = await quoteCart(cart)
   assert.equal(quote.cents, 750)
   assert.equal(rates.at(-1).address_from.name, saved.name)
   assert.equal(rates.at(-1).address_to.name, "Buy Test")
+  await saveSupplier(id, "", "", { ...origin, postal_code: "77002" }, actor)
+  const refreshed = await quoteCart(cart)
+  assert.notEqual(refreshed.fingerprint, quote.fingerprint)
+  assert.equal(rates.at(-1).address_from.zip, "77002")
+})
+
+test("live checkout requires shipping and worker settings and never allows sandbox in production", () => {
+  const { paymentBlocker } = require("../src/lib/commerce/readiness.ts")
+  const vercel = process.env.VERCEL_ENV
+  try {
+    process.env.VERCEL_ENV = "production"
+    process.env.RESEND_API_KEY = ""
+    assert.equal(paymentBlocker(), null)
+    for (const [key, value] of Object.entries({
+      PAYPAL_ENVIRONMENT: "sandbox",
+      STALUX_CHECKOUT_ENABLED: "false",
+      SHIPPO_API_TOKEN: "shippo_test_fixture",
+      CRON_SECRET: "",
+    })) {
+      process.env[key] = value
+      assert.ok(paymentBlocker(), key)
+      process.env[key] = fakeEnvironment[key]
+    }
+  } finally {
+    Object.assign(process.env, fakeEnvironment)
+    if (vercel === undefined) delete process.env.VERCEL_ENV
+    else process.env.VERCEL_ENV = vercel
+  }
+})
+
+test("missing tax rules block payment, explicit zero rates work and expired rates cannot be used", async () => {
+  const { displayCart } = require("../src/lib/commerce/cart.ts")
+  const id = await create([["i2", 1]])
+  const address = {
+    ...buyer,
+    province: "or",
+    city: "Portland",
+    postal_code: "97205",
+  }
+  await changeCart(id, { shipping_address: address })
+  await quoteCart(id)
+  await chooseShipping(id, "shippo-us")
+  const blocked = await displayCart(id)
+  assert.equal(blocked.tax_configured, false)
+  assert.match(blocked.metadata.payment_blocker, /destination/)
+  await assert.rejects(beginPayment(id), /tax settings/)
+  await db.exec("insert into commerce.tax_rules values ('OR',0,false)")
+  const enabled = await displayCart(id)
+  assert.equal(enabled.tax_configured, true)
+  assert.equal(enabled.tax_total, 0)
+  assert.equal(enabled.metadata.payment_blocker, null)
+  assert.equal(enabled.total, enabled.item_subtotal + enabled.shipping_total)
+  await db.query(
+    "update commerce.carts set quote=jsonb_set(quote,'{expires}','1') where id=$1",
+    [id]
+  )
+  await assert.rejects(beginPayment(id), /current shipping rate/)
+  assert.equal((await displayCart(id)).shipping_methods.length, 0)
+})
+
+test("PayPal checks the exact webhook destination and subscriptions before live checkout", async () => {
+  const { checkPayPalWebhook } = require("../src/lib/commerce/paypal.ts")
+  const oldBase = process.env.NEXT_PUBLIC_BASE_URL
+  const original = global.fetch
+  try {
+    process.env.NEXT_PUBLIC_BASE_URL = "https://shop.example"
+    const hook = {
+      url: "https://old.example/hooks",
+      event_types: [{ name: "*" }],
+    }
+    global.fetch = async (url, init) =>
+      new URL(url).pathname.startsWith("/v1/notifications/webhooks/")
+        ? Response.json(hook)
+        : original(url, init)
+    await assert.rejects(checkPayPalWebhook(true), /webhook URL/)
+    hook.url = "https://shop.example/api/paypal/webhook"
+    hook.event_types = [{ name: "PAYMENT.CAPTURE.COMPLETED" }]
+    await assert.rejects(checkPayPalWebhook(true), /subscriptions/)
+    hook.event_types = [
+      "COMPLETED",
+      "PENDING",
+      "DENIED",
+      "REFUNDED",
+      "REVERSED",
+    ].map((name) => ({ name: "PAYMENT.CAPTURE." + name }))
+    await checkPayPalWebhook(true)
+  } finally {
+    global.fetch = original
+    if (oldBase === undefined) delete process.env.NEXT_PUBLIC_BASE_URL
+    else process.env.NEXT_PUBLIC_BASE_URL = oldBase
+  }
+})
+
+test("worker rejects unauthenticated requests and sends queued email once with a stable key", async () => {
+  const { GET } = require("../src/app/api/commerce/worker/route.ts")
+  const original = global.fetch
+  const url = "https://shop.example/api/commerce/worker"
+  const request = () =>
+    new Request(url, {
+      headers: { authorization: "Bearer " + fakeEnvironment.CRON_SECRET },
+    })
+  const sent = new Map()
+  try {
+    global.fetch = async (target, init) => {
+      if (target !== "https://api.resend.com/emails")
+        return original(target, init)
+      const key = init.headers["Idempotency-Key"]
+      assert.ok(key && !sent.has(key))
+      sent.set(key, JSON.parse(init.body))
+      return Response.json({ id: key })
+    }
+    assert.equal((await GET(new Request(url))).status, 401)
+    process.env.RESEND_API_KEY = ""
+    try {
+      assert.equal((await GET(request())).status, 200)
+      assert.equal(sent.size, 0)
+    } finally {
+      process.env.RESEND_API_KEY = fakeEnvironment.RESEND_API_KEY
+    }
+    assert.equal((await GET(request())).status, 200)
+    assert.ok(
+      Array.from(sent.values()).some((message) =>
+        message.text.includes("Paid via PayPal")
+      )
+    )
+    const count = sent.size
+    assert.equal((await GET(request())).status, 200)
+    assert.equal(sent.size, count)
+  } finally {
+    global.fetch = original
+  }
+})
+
+test("a production checkout fails before reserving stock when PayPal still calls the legacy store", async () => {
+  const oldVercel = process.env.VERCEL_ENV
+  const fetch = global.fetch
+  const id = await create([["i2", 1]])
+  await quoteCart(id)
+  await chooseShipping(id, "shippo-us")
+  try {
+    process.env.VERCEL_ENV = "production"
+    let hookUrl = "https://old.example/hooks"
+    global.fetch = async (url, init) =>
+      new URL(url).pathname.startsWith("/v1/notifications/webhooks/")
+        ? Response.json({ url: hookUrl, event_types: [{ name: "*" }] })
+        : fetch(url, init)
+    await assert.rejects(beginPayment(id), /webhook URL/)
+    assert.equal(
+      (await db.query("select 1 from commerce.payments where cart_id=$1", [id]))
+        .rows.length,
+      0
+    )
+    hookUrl = "https://www.staluxautomation.com/api/paypal/webhook"
+    const attempt = await beginPayment(id)
+    const order = paypalOrders.get(attempt.paypal_order_id)
+    const amount = order.purchase_units[0].amount
+    const expected = amount.value
+    amount.value = "0.01"
+    const previous = requestIds.length
+    await assert.rejects(completePayment(id), /approval amount does not match/)
+    assert.equal(requestIds.length, previous)
+    amount.value = expected
+    await completePayment(id)
+    assert.equal(requestIds.length, previous + 1)
+  } finally {
+    global.fetch = fetch
+    if (oldVercel === undefined) delete process.env.VERCEL_ENV
+    else process.env.VERCEL_ENV = oldVercel
+  }
+})
+
+test("quotes cannot carry over from Shippo test mode or after stock runs out", async () => {
+  const id = await create([["i2", 1]])
+  const original = global.fetch
+  const stock = await db.query(
+    "select confirmed_quantity from commerce.items where id='i2'"
+  )
+  try {
+    process.env.SHIPPO_API_TOKEN = "shippo_test_fixture"
+    await quoteCart(id)
+    process.env.SHIPPO_API_TOKEN = fakeEnvironment.SHIPPO_API_TOKEN
+    await assert.rejects(chooseShipping(id, "shippo-us"), /Refresh shipping/)
+    global.fetch = async () =>
+      Response.json({
+        rates: [
+          { test: true, object_id: "test", currency: "USD", amount: "1.00" },
+        ],
+      })
+    await assert.rejects(quoteCart(id), /No US shipping rate/)
+    global.fetch = original
+    await quoteCart(id)
+    await db.exec(
+      "update commerce.items set confirmed_quantity=0 where id='i2'"
+    )
+    await assert.rejects(quoteCart(id), /availability changed/)
+    await assert.rejects(chooseShipping(id, "shippo-us"), /Refresh shipping/)
+  } finally {
+    global.fetch = original
+    process.env.SHIPPO_API_TOKEN = fakeEnvironment.SHIPPO_API_TOKEN
+    await db.query(
+      "update commerce.items set confirmed_quantity=$1 where id='i2'",
+      [stock.rows[0].confirmed_quantity]
+    )
+  }
+})
+
+test("one product price and quantity work through checkout without a part number or stock confirmation", async () => {
+  const actor = "11111111-1111-4111-8111-111111111111"
+  const pricing = {
+    price_cents: 10000,
+    supplier_id: "s1",
+    quantity: 3,
+    parcel: { weight: 900, length: 20, width: 15, height: 10 },
+  }
+  const product = {
+    id: "",
+    title: "Warehouse motor",
+    handle: "",
+    manufacturer: "Maker",
+    category: "taxonomy-bearings-bushings",
+    type: "",
+    revision: 0,
+    description: "",
+    subtitle: "",
+    images: [],
+    upgrade: false,
+    publish: true,
+    values: { temperature: 0 },
+    pricing,
+  }
+  for (const quantity of [-1, 1.5, NaN, 2147483648]) {
+    await assert.rejects(
+      saveProduct({ ...product, pricing: { ...pricing, quantity } }, actor),
+      /whole number/
+    )
+  }
+  const id = await saveProduct(product, actor)
+  const [{ id: itemId, inventory_quantity }] = (await catalogProducts({ id }))
+    .products[0].variants
+  assert.equal(inventory_quantity, 3)
+  const cart = await create([[itemId, 1]])
+  await quoteCart(cart)
+  await chooseShipping(cart, "shippo-us")
+  await beginPayment(cart)
+  await completePayment(cart)
+  const edit = {
+    ...product,
+    id,
+    initialQuantity: 3,
+    pricing: { ...pricing, supplier_id: "s2", origin_override: supplier },
+  }
+  await saveProduct(edit, actor)
+  const saved = (await catalogEditor(id)).pricing
+  assert.equal(saved.id, itemId)
+  assert.equal(saved.quantity, 2)
+  assert.equal(saved.supplier_id, "s2")
+  assert.deepEqual(saved.origin_override, supplier)
+  await saveProduct(
+    {
+      ...edit,
+      revision: 1,
+      initialQuantity: 2,
+      pricing: { ...pricing, quantity: 7 },
+    },
+    actor
+  )
+  assert.equal((await catalogEditor(id)).pricing.quantity, 7)
+  await create([[itemId, 7]])
+  await saveProduct(
+    {
+      ...edit,
+      revision: 2,
+      initialQuantity: 7,
+      pricing: { ...pricing, quantity: 0 },
+    },
+    actor
+  )
+  assert.equal((await catalogProducts({ id, inStock: true })).count, 0)
+  await assert.rejects(create([[itemId, 1]]), /insufficient stock/)
+
+  await db.query(
+    "update commerce.items set active=false,part_number='LEGACY-42' where id=$1",
+    [itemId]
+  )
+  await saveProduct({ ...edit, revision: 3, initialQuantity: 0 }, actor)
+  const { variants } = (await catalogProducts({ id })).products[0]
+  assert.equal(variants.length, 1)
+  assert.equal(variants[0].id, itemId)
+  assert.equal(variants[0].metadata.manufacturer_part_number, "LEGACY-42")
+  assert.equal(variants[0].inventory_quantity, 3)
+})
+
+test("saving an older product retains the first active price and keeps the older rows", async () => {
+  const actor = "11111111-1111-4111-8111-111111111111"
+  await db.exec(`
+    insert into commerce.products(id,handle,title,manufacturer)
+    values ('legacy-multi','legacy-multi','Legacy motor','Maker');
+    insert into commerce.items(id,product_id,title,active,price_cents,confirmed_quantity,display) values
+    ('older','legacy-multi','Older',false,1000,0,'{"rank":"0000"}'),
+    ('primary','legacy-multi','Primary',true,2500,2,'{"rank":"0001"}'),
+    ('extra','legacy-multi','Extra',true,3000,1,'{"rank":"0002"}');
+  `)
+  const { product, pricing } = await catalogEditor("legacy-multi")
+  assert.equal(pricing.id, "primary")
+  assert.equal(pricing.price_cents, 2500)
+  await saveProduct(
+    {
+      ...product,
+      category: "taxonomy-bearings-bushings",
+      type: "",
+      description: "",
+      subtitle: "",
+      images: [],
+      upgrade: false,
+      publish: true,
+      values: { temperature: 0 },
+      pricing: {
+        ...pricing,
+        supplier_id: "s1",
+        parcel: { weight: 10, length: 2, width: 2, height: 3 },
+      },
+    },
+    actor
+  )
+  const { variants } = (await catalogProducts({ id: product.id })).products[0]
+  assert.deepEqual(
+    variants.map((v) => v.id),
+    ["primary"]
+  )
+  assert.equal(variants[0].inventory_quantity, 2)
+  const { rows } = await db.query(
+    "select id from commerce.items where product_id=$1 and not active order by id",
+    [product.id]
+  )
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ["extra", "older"]
+  )
 })

@@ -45,20 +45,20 @@ type TemplateRow = {
   definition: Template
 }
 type Binding = { versions: Record<string, number>; assignment?: Assignment }
-type ItemInput = {
-  id: string
-  title: string
-  part_number: string
+type ProductPricing = {
   price_cents: number | null
   supplier_id: string | null
   origin_override?: Address | null
   parcel: Parcel | null
-  confirmed_quantity: number
-  confirmed_until: string | null
-  lead_days: number | null
-  active: boolean
-  reconfirm?: boolean
+  quantity: number
 }
+
+// Use the same row for display and saving, including previously inactive products.
+const primaryItem = `select id,part_number,price_cents,supplier_id,origin_override,parcel,
+  confirmed_quantity as quantity from commerce.items where product_id=$1
+  order by active desc,display->>'rank',id limit 1`
+type StoredItem = ProductPricing & { id: string; part_number: string | null }
+
 export type EditorProduct = {
   id: string
   title: string
@@ -155,22 +155,17 @@ export async function catalogEditor(id?: string) {
         "Product"
       )
     : undefined
-  const [settings, pinned, items, suppliers] = await Promise.all([
+  const [settings, pinned, pricing, suppliers] = await Promise.all([
     catalogSettings(),
     product?.template_versions.versions
       ? catalogSettings(database(), product.template_versions)
       : undefined,
-    id
-      ? rows<ItemInput>(
-          "select id,title,part_number,price_cents,supplier_id,origin_override,parcel,confirmed_quantity,confirmed_until,lead_days,active from commerce.items where product_id=$1 order by display->>'rank',id",
-          [id]
-        )
-      : [],
+    id ? one<StoredItem>(primaryItem, [id]) : undefined,
     rows<{ id: string; name: string }>(
       "select id,name from commerce.suppliers order by name"
     ),
   ])
-  return { product, items, suppliers, ...settings, pinned }
+  return { product, pricing, suppliers, ...settings, pinned }
 }
 
 export async function saveProduct(
@@ -188,7 +183,8 @@ export async function saveProduct(
     upgrade: boolean
     publish: boolean
     values: Entries
-    items: ItemInput[]
+    pricing: ProductPricing
+    initialQuantity?: number
   },
   actor: string
 ) {
@@ -229,33 +225,29 @@ export async function saveProduct(
       db,
       pinned?.versions ? pinned : undefined
     )
-    const trail = categoryPath(
-      input.category,
-      new Map(categories.map((category) => [category.id, category]))
-    )
-    const leaf = trail.at(-1)
-    if (input.category && !leaf)
+    const byId = new Map(categories.map((category) => [category.id, category]))
+    const trail = categoryPath(input.category, byId)
+    const selectedCategory = byId.get(input.category)
+    if (input.category && !selectedCategory)
       throw new CommerceError("Choose an existing category")
-    if (
-      input.publish &&
-      (!leaf ||
-        trail.length < 2 ||
-        trail.some(
-          (category) =>
-            !categories.find((record) => record.id === category.id)?.visible
-        ) ||
-        categories.some((category) => category.parent_category_id === leaf.id))
-    ) {
-      throw new CommerceError(
-        "Select a category and its deepest visible subcategory before publishing"
-      )
+    const problems: string[] = []
+    if (input.publish) {
+      if (!selectedCategory)
+        problems.push("Select a category before publishing.")
+      else if (trail.some(({ id }) => !byId.get(id)?.visible))
+        problems.push("Choose a visible category with no hidden parents.")
+    }
+    const classification = {
+      mainId: trail[0]?.id ?? "",
+      subcategoryId: selectedCategory?.id ?? "",
+      typeId: input.type || undefined,
     }
     const configured = resolve(
       categories.map((category) => ({
         ...category,
         metadata: {
           stalux_specification_assignment: pinned?.assignment
-            ? category.id === leaf?.id
+            ? category.id === selectedCategory?.id
               ? pinned.assignment
               : {}
             : category.assignment,
@@ -263,16 +255,12 @@ export async function saveProduct(
       })),
       templates,
       pinned?.assignment ? () => ({}) : initialAssignment,
-      {
-        mainId: trail[0]?.id ?? "",
-        subcategoryId: leaf?.id ?? "",
-        typeId: input.type || undefined,
-      }
+      classification
     )
     const values = { ...existing?.spec_values, ...input.values }
     const errors = fieldErrors(configured.fields, values, input.publish)
     if (Object.keys(errors).length) {
-      throw new CommerceError(
+      problems.push(
         configured.fields
           .filter((field) => errors[field.id])
           .map((field) => `${field.label}: ${errors[field.id]}`)
@@ -280,50 +268,43 @@ export async function saveProduct(
       )
     }
     if (input.publish && configured.missingTemplate) {
-      throw new CommerceError(
-        "The selected category needs an available specification template before publishing"
+      problems.push(
+        "The selected category needs an available specification template before publishing."
       )
     }
     if (
       (configured.typeRequired && input.publish && !input.type) ||
       (input.type && !configured.types.some((type) => type.id === input.type))
     ) {
-      throw new CommerceError("Select an applicable product type")
+      problems.push("Select an applicable product type.")
     }
-    const items = input.items.filter(
-      (item) => item.title || item.part_number || item.id
-    )
-    if (
-      input.publish &&
-      (!input.manufacturer || !items.some((item) => item.active))
-    ) {
-      throw new CommerceError(
-        "A manufacturer and at least one active sellable item are required"
-      )
+    const { price_cents, supplier_id, parcel, quantity, origin_override } =
+      input.pricing
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > 2147483647)
+      problems.push("Enter a whole number of units, zero or greater.")
+    if (input.publish) {
+      if (!input.manufacturer) problems.push("Enter a manufacturer.")
+      if (!price_cents || price_cents < 0)
+        problems.push("Enter a positive USD price.")
+      if (!supplier_id) problems.push("Choose a supplier.")
+      if (!validParcel(parcel))
+        problems.push(
+          "Enter the packed weight (g) and length, width and height (cm)."
+        )
     }
-    const active = items.filter((item) => item.active)
-    if (
-      input.publish &&
-      active.some(
-        (item) =>
-          !item.part_number ||
-          !item.price_cents ||
-          !item.supplier_id ||
-          !validParcel(item.parcel)
-      )
-    ) {
-      throw new CommerceError(
-        "Each active item needs a manufacturer part number, USD price, supplier, and packed dimensions"
-      )
-    }
+    if (problems.length) throw new CommerceError(problems.join(" "))
+    const origin = origin_override ? validateAddress(origin_override) : null
     const id = existing?.id ?? randomUUID()
-    const category = leaf?.id ?? null
+    const current = existing
+      ? await one<StoredItem>(primaryItem + " for update", [id], db)
+      : undefined
+    // A sale can reduce stock while someone is editing other product details.
+    const stock =
+      current && quantity === input.initialQuantity
+        ? current.quantity
+        : quantity
     const snapshot = toSnapshot(
-      {
-        mainId: trail[0]?.id ?? "",
-        subcategoryId: leaf?.id ?? "",
-        typeId: input.type || undefined,
-      },
+      classification,
       configured.fields.filter((field) => !field.retired),
       values,
       configured.summaryFieldIds
@@ -343,10 +324,12 @@ export async function saveProduct(
     const facets = productFacets({
       ...display,
       title: input.title,
-      variants: active.map((item) => ({
-        title: item.title,
-        metadata: { manufacturer_part_number: item.part_number },
-      })),
+      variants: [
+        {
+          title: input.title,
+          metadata: { manufacturer_part_number: current?.part_number },
+        },
+      ],
     })
     const selected = [configured.template?.id, "common"].filter(
       (key): key is string => !!key && versions[key] !== undefined
@@ -363,7 +346,7 @@ export async function saveProduct(
       input.manufacturer,
       input.subtitle,
       input.description,
-      ...items.map((item) => item.part_number),
+      current?.part_number,
     ].join(" ")
     const handle =
       input.handle ||
@@ -380,7 +363,7 @@ export async function saveProduct(
         handle,
         input.title,
         input.manufacturer,
-        category,
+        selectedCategory?.id ?? null,
         input.type || null,
         input.publish,
         display,
@@ -390,60 +373,31 @@ export async function saveProduct(
         search,
       ]
     )
-    const itemIds = items.map((item) => item.id || randomUUID())
-    for (const [index, item] of Array.from(items.entries())) {
-      if (item.origin_override) validateAddress(item.origin_override)
-      if (item.confirmed_quantity > 0 && !item.confirmed_until)
-        throw new CommerceError(
-          "Set an expiration date for confirmed availability"
-        )
-      if (
-        !Number.isSafeInteger(item.confirmed_quantity) ||
-        item.confirmed_quantity < 0 ||
-        (item.confirmed_until &&
-          !Number.isFinite(Date.parse(item.confirmed_until)))
-      )
-        throw new CommerceError("Enter valid confirmed availability")
-      const owner = item.id
-        ? await one<{ product_id: string }>(
-            "select product_id from commerce.items where id=$1",
-            [item.id],
-            db
-          )
-        : undefined
-      if (item.id && owner?.product_id !== id)
-        throw new CommerceError("Item does not belong to this product")
+    const itemId = current?.id ?? randomUUID()
+    // Keep older rows for existing orders, with only one price available for sale.
+    if (existing) {
       await db.query(
-        `insert into commerce.items(id,product_id,manufacturer_key,part_number,title,price_cents,supplier_id,parcel,origin_override,
-        confirmed_quantity,confirmed_until,lead_days,active,display)
-        values($1,$2,$3,$4,$5,$6,$7,$8,$15,$9,$10,$11,$12,jsonb_build_object('rank',$13::text))
-        on conflict(id) do update set manufacturer_key=excluded.manufacturer_key,part_number=excluded.part_number,title=excluded.title,
-        price_cents=excluded.price_cents,supplier_id=excluded.supplier_id,parcel=excluded.parcel,origin_override=excluded.origin_override,
-        confirmed_quantity=case when commerce.items.supplier_id is distinct from excluded.supplier_id or commerce.items.origin_override is distinct from excluded.origin_override then case when $14 then excluded.confirmed_quantity else 0 end when $14 then excluded.confirmed_quantity else commerce.items.confirmed_quantity end,
-        confirmed_until=case when commerce.items.supplier_id is distinct from excluded.supplier_id or commerce.items.origin_override is distinct from excluded.origin_override then case when $14 then excluded.confirmed_until else null end when $14 then excluded.confirmed_until else commerce.items.confirmed_until end,
-        lead_days=excluded.lead_days,active=excluded.active,display=commerce.items.display || excluded.display`,
-        [
-          itemIds[index],
-          id,
-          input.manufacturer.trim().toLowerCase() || null,
-          item.part_number || null,
-          item.title || input.title,
-          item.price_cents,
-          item.supplier_id,
-          item.parcel,
-          item.confirmed_quantity,
-          item.confirmed_until,
-          item.lead_days,
-          item.active,
-          String(index).padStart(4, "0"),
-          Boolean(item.reconfirm),
-          item.origin_override ?? null,
-        ]
+        "update commerce.items set active=false where product_id=$1 and id<>$2 and active",
+        [id, itemId]
       )
     }
     await db.query(
-      "update commerce.items set active=false where product_id=$1 and not(id=any($2::text[]))",
-      [id, itemIds]
+      `insert into commerce.items(id,product_id,manufacturer_key,title,price_cents,supplier_id,parcel,origin_override,confirmed_quantity,active)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,true)
+      on conflict(id) do update set manufacturer_key=excluded.manufacturer_key,title=excluded.title,
+      price_cents=excluded.price_cents,supplier_id=excluded.supplier_id,parcel=excluded.parcel,
+      origin_override=excluded.origin_override,confirmed_quantity=excluded.confirmed_quantity,active=true`,
+      [
+        itemId,
+        id,
+        input.manufacturer.trim().toLowerCase() || null,
+        input.title,
+        price_cents,
+        supplier_id,
+        parcel,
+        origin,
+        stock,
+      ]
     )
     await db.query(
       "insert into commerce.audit(actor,action,entity_id) values($1,$2,$3)",
@@ -481,17 +435,6 @@ export async function saveCategory(
     )
     if (ancestors.some((parent) => parent.id === id))
       throw new CommerceError("Choose a parent outside this category's branch")
-    const parentHasProducts =
-      category.parent &&
-      (await one(
-        "select id from commerce.products where category_id=$1 and published limit 1",
-        [category.parent],
-        db
-      ))
-    if (parentHasProducts)
-      throw new CommerceError(
-        "Move the parent's published products before adding a child"
-      )
     await db.query(
       `insert into commerce.categories(id,handle,name,description,rank,parent_id,visible,assignment)
       values($1,$2,$3,$4,$5,$6,$7,$8)
@@ -605,27 +548,11 @@ export async function saveSupplier(
     `${origin.address_1}, ${origin.city}, ${origin.province} ${origin.postal_code}`
   await transaction(async (db) => {
     const key = id || randomUUID()
-    const previous = await one<{ origin: Address }>(
-      "select origin from commerce.suppliers where id=$1 for update",
-      [key],
-      db
-    )
     await db.query(
       `insert into commerce.suppliers(id,name,contact_email,origin) values($1,$2,$3,$4)
       on conflict(id) do update set name=excluded.name,contact_email=excluded.contact_email,origin=excluded.origin,updated_at=now()`,
       [key, supplierName, email || null, origin]
     )
-    if (
-      previous &&
-      Object.keys({ ...previous.origin, ...origin }).some(
-        (field) => (previous.origin[field] ?? "") !== (origin[field] ?? "")
-      )
-    ) {
-      await db.query(
-        "update commerce.items set confirmed_until=null where supplier_id=$1 and origin_override is null",
-        [key]
-      )
-    }
     await db.query(
       "insert into commerce.audit(actor,action,entity_id) values($1,'supplier.save',$2)",
       [actor, key]

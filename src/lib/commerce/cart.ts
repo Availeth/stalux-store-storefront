@@ -1,6 +1,8 @@
 import "server-only"
 import { createHash, randomUUID } from "node:crypto"
 import { cookies } from "next/headers"
+import { usStateCode } from "../util/us-states"
+import { paymentBlocker } from "./readiness"
 import { shippingAddressError } from "../util/shipping"
 import {
   availableQuantity,
@@ -36,6 +38,7 @@ export type Totals = {
   tax: number
   discount: number
   total: number
+  taxConfigured?: boolean
 }
 export type PaymentSnapshot = {
   customerId: string | null
@@ -86,6 +89,9 @@ function fingerprint(items: SourcedItem[], address: Address | null) {
   return createHash("sha256")
     .update(
       JSON.stringify([
+        process.env.SHIPPO_API_TOKEN?.startsWith("shippo_live_")
+          ? "live"
+          : "test",
         address,
         items.map((item) => [
           item.id,
@@ -166,6 +172,7 @@ export async function calculateTotals(
     tax,
     discount,
     total: subtotal - discount + shipping + tax,
+    taxConfigured: Boolean(rule),
   }
 }
 
@@ -210,6 +217,8 @@ export function displayTotals(totals: Totals) {
     shipping_subtotal: totals.shipping / 100,
     tax_total: totals.tax / 100,
     discount_total: totals.discount / 100,
+    discount_subtotal: totals.discount / 100,
+    tax_configured: totals.taxConfigured ?? true,
     total: totals.total / 100,
     original_total: totals.total / 100,
   }
@@ -249,6 +258,14 @@ export async function displayCart(id: string) {
   return {
     ...displayTotals(totals),
     id: cart.id,
+    metadata: {
+      payment_blocker: activePayment
+        ? null
+        : cart.shipping_address && !totals.taxConfigured
+        ? "Online checkout is unavailable for this destination. Contact us for a quote."
+        : paymentBlocker(),
+      quote_expires: activePayment ? null : quote?.expires,
+    },
     currency_code: "usd",
     region_id: region.id,
     region,
@@ -256,7 +273,7 @@ export async function displayCart(id: string) {
     email: cart.email,
     shipping_address: cart.shipping_address,
     billing_address: cart.billing_address,
-    items: displayLines(items),
+    items: displayLines(activePayment?.snapshot.items ?? items),
     promotions: cart.promo_code ? [{ code: cart.promo_code }] : [],
     shipping_methods:
       activePayment || (cart.selected && quote)
@@ -264,7 +281,14 @@ export async function displayCart(id: string) {
             {
               id: shippingOption.id,
               shipping_option_id: shippingOption.id,
-              name: shippingOption.name,
+              name:
+                Array.from(
+                  new Set(
+                    (activePayment?.snapshot.quote ?? quote)?.lines
+                      .map((line) => line.service)
+                      .filter(Boolean)
+                  )
+                ).join(" + ") || shippingOption.name,
               amount: totals.shipping / 100,
             },
           ]
@@ -329,7 +353,7 @@ export async function releasePayment(id: string, db: Connection) {
 export function validateAddress(
   address: Address | null,
   options?: Parameters<typeof shippingAddressError>[1]
-) {
+): Address {
   if (!address || address.country_code?.toLowerCase() !== "us")
     throw new CommerceError("Enter a complete US shipping address")
   const invalid = shippingAddressError(
@@ -337,7 +361,14 @@ export function validateAddress(
     options
   )
   if (invalid) throw new CommerceError(invalid)
-  return address
+  const province = usStateCode(address.province ?? "")
+  if (!province) throw new CommerceError("Enter a valid US state")
+  return {
+    ...address,
+    country_code: "us",
+    province,
+    postal_code: address.postal_code!.trim(),
+  }
 }
 
 export async function changeCart(
@@ -359,8 +390,12 @@ export async function changeCart(
   if (!changes) return { cart: await displayCart(id) }
   await transaction(async (db) => {
     const cart = await loadCart(id, db, true)
-    if (patch.shipping_address) validateAddress(patch.shipping_address)
-    if (patch.billing_address) validateAddress(patch.billing_address)
+    const shipping = patch.shipping_address
+      ? validateAddress(patch.shipping_address)
+      : cart.shipping_address
+    const billing = patch.billing_address
+      ? validateAddress(patch.billing_address)
+      : cart.billing_address
     const email = patch.email?.trim().toLowerCase() ?? cart.email
     if (email && !/^\S+@[^\s@]+\.\S+$/.test(email))
       throw new CommerceError("Enter a valid email address")
@@ -373,13 +408,7 @@ export async function changeCart(
     await db.query(
       `update commerce.carts set email=$2,shipping_address=$3,billing_address=$4,promo_code=$5,
       version=version+1,quote=null,selected=false where id=$1`,
-      [
-        id,
-        email,
-        patch.shipping_address ?? cart.shipping_address,
-        patch.billing_address ?? cart.billing_address,
-        code,
-      ]
+      [id, email, shipping, billing, code]
     )
   })
   return { cart: await displayCart(id) }
@@ -423,9 +452,7 @@ export async function changeLine(
         db
       )
       if (!item || next > 999 || next > item.available)
-        throw new CommerceError(
-          "There is insufficient confirmed supplier stock"
-        )
+        throw new CommerceError("There is insufficient stock for this quantity")
       await db.query(
         `insert into commerce.cart_items(id,cart_id,item_id,quantity) values($1,$2,$3,$4)
         on conflict(cart_id,item_id) do update set quantity=excluded.quantity`,
@@ -445,9 +472,9 @@ export async function quoteCart(id: string) {
   const [cart, items] = await Promise.all([loadCart(id), cartItems(id)])
   const destination = validateAddress(cart.shipping_address)
   const existing = currentQuote(cart, items)
-  if (existing) return existing
   if (!items.length || items.some((item) => item.available < item.quantity))
     throw new CommerceError("Supplier availability changed. Review your cart")
+  if (existing) return existing
   const lines = await getRates(items, destination)
   const quote: Quote = {
     version: cart.version,
@@ -460,6 +487,7 @@ export async function quoteCart(id: string) {
     const latest = await loadCart(id, db, true)
     const latestItems = await cartItems(id, db)
     if (
+      latestItems.some((item) => item.available < item.quantity) ||
       latest.version !== cart.version ||
       fingerprint(latestItems, latest.shipping_address) !== quote.fingerprint
     ) {
@@ -481,7 +509,11 @@ export async function chooseShipping(id: string, optionId: string) {
     throw new CommerceError("Choose a valid carrier rate")
   await transaction(async (db) => {
     const cart = await loadCart(id, db, true)
-    if (!currentQuote(cart, await cartItems(id, db)))
+    const items = await cartItems(id, db)
+    if (
+      items.some((item) => item.available < item.quantity) ||
+      !currentQuote(cart, items)
+    )
       throw new CommerceError("Refresh shipping rates before continuing")
     if (!cart.selected)
       await db.query("update commerce.carts set selected=true where id=$1", [

@@ -24,7 +24,11 @@ const getSpecificationLines = (product: HttpTypes.StoreProduct) => {
   if (specs.length < 2) {
     const variantTitle = product.variants?.[0]?.title
 
-    if (variantTitle && variantTitle !== "Default Variant") {
+    if (
+      variantTitle &&
+      variantTitle !== product.title &&
+      variantTitle.toLowerCase() !== "default variant"
+    ) {
       specs.push(variantTitle)
     }
   }
@@ -37,8 +41,8 @@ const getSpecificationLines = (product: HttpTypes.StoreProduct) => {
     }
   }
 
-  if (specs.length < 2) {
-    specs.push(`Variants: ${product.variants?.length ?? 0}`)
+  if (specs.length < 2 && (product.variants?.length ?? 0) > 1) {
+    specs.push(`Variants: ${product.variants?.length}`)
   }
 
   if (specs.length < 2) {
@@ -57,7 +61,7 @@ const getInventoryState = (product: HttpTypes.StoreProduct) => {
   }
 
   return {
-    label: "Lead Time",
+    label: "Out of Stock",
     className: "bg-[#fff1dc] text-[#9a5d00]",
   }
 }
@@ -111,7 +115,7 @@ export default function CatalogProductCard({
   const variant = product.variants?.[0]
   const hasMultipleVariants = (product.variants?.length ?? 0) > 1
   const canOrder =
-    variant &&
+    variant?.calculated_price &&
     (!variant.manage_inventory ||
       variant.allow_backorder ||
       (variant.inventory_quantity ?? 0) > 0)
@@ -122,7 +126,19 @@ export default function CatalogProductCard({
     </span>
   )
 
-  if (collectionCountryCode) {
+  if (collectionCountryCode && variant && !hasMultipleVariants && !canOrder) {
+    const part = String(
+      variant.metadata?.manufacturer_part_number || variant.sku || product.title
+    )
+    action = (
+      <LocalizedClientLink
+        href={"/contact?topic=quote&part=" + encodeURIComponent(part)}
+        className={`${cardActionClass} relative z-20`}
+      >
+        Request a quote
+      </LocalizedClientLink>
+    )
+  } else if (collectionCountryCode) {
     action = hasMultipleVariants ? (
       <LocalizedClientLink
         href={productHref}

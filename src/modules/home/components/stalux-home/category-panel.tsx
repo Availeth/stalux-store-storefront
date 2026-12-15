@@ -8,7 +8,7 @@ export default function CategoryPanel({ children }: { children: ReactNode }) {
 
   return (
     <aside className="lg:col-start-1 lg:row-span-4 lg:row-start-1">
-      <div className="rounded-xl border border-[#e8e8ea] bg-white lg:sticky lg:top-[13rem]">
+      <div className="rounded-xl border border-[#e8e8ea] bg-white">
         <h2 className="hidden px-5 pb-2 pt-5 text-xs font-bold uppercase tracking-[0.18em] text-[#9e0027] lg:block">
           Categories
         </h2>
@@ -27,7 +27,7 @@ export default function CategoryPanel({ children }: { children: ReactNode }) {
           aria-label="Shop categories"
           className={`${
             expanded ? "block" : "hidden"
-          } max-h-[min(24rem,60dvh)] overflow-y-auto px-2 pb-2 lg:block lg:max-h-[calc(100dvh-16rem)]`}
+          } max-h-[min(24rem,60dvh)] overflow-y-auto px-2 pb-2 lg:block lg:max-h-none lg:overflow-visible`}
         >
           {children}
         </nav>
