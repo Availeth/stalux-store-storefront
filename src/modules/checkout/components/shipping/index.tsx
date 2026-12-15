@@ -39,6 +39,7 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
   const router = useRouter()
   const pathname = usePathname()
   const isOpen = searchParams.get("step") === "delivery"
+  const isEditing = searchParams.get("edit") === "delivery"
   const blocker = cart.metadata?.payment_blocker
   const expires = cart.metadata?.quote_expires
   const addressError = shippingAddressError(cart.shipping_address)
@@ -156,6 +157,13 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
     options.length === 1 && options[0].price_type === "calculated"
       ? options[0]
       : undefined
+
+  useEffect(() => {
+    if (isOpen && !isEditing && soleCalculatedOption && canContinue) {
+      router.replace(pathname + "?step=review", { scroll: false })
+    }
+  }, [canContinue, isEditing, isOpen, pathname, router, soleCalculatedOption])
+
   const automaticOption =
     selectedOption?.price_type === "calculated"
       ? selectedOption
@@ -208,7 +216,9 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
           <Text>
             <button
               onClick={() =>
-                router.push(pathname + "?step=delivery", { scroll: false })
+                router.push(pathname + "?step=delivery&edit=delivery", {
+                  scroll: false,
+                })
               }
               className="text-ui-fg-interactive hover:text-ui-fg-interactive-hover"
               data-testid="edit-delivery-button"
@@ -369,19 +379,21 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
               data-testid="delivery-option-error-message"
             />
           </div>
-          <Button
-            size="large"
-            className="mt-6"
-            onClick={() => {
-              if (canContinue)
-                router.push(pathname + "?step=payment", { scroll: false })
-            }}
-            isLoading={!!pendingId}
-            disabled={!canContinue}
-            data-testid="submit-delivery-option-button"
-          >
-            Continue to payment
-          </Button>
+          {(!soleCalculatedOption || isEditing) && (
+            <Button
+              size="large"
+              className="mt-6"
+              onClick={() => {
+                if (canContinue)
+                  router.push(pathname + "?step=review", { scroll: false })
+              }}
+              isLoading={!!pendingId}
+              disabled={!canContinue}
+              data-testid="submit-delivery-option-button"
+            >
+              Continue to review
+            </Button>
+          )}
         </>
       ) : selectedMethod ? (
         <Text className="txt-medium text-ui-fg-subtle">

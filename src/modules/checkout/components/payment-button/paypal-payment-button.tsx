@@ -1,6 +1,7 @@
 "use client"
 
 import { placeOrder } from "@lib/data/cart"
+import { startPayPalCheckout } from "@lib/data/payment"
 import { HttpTypes } from "@medusajs/types"
 import { Button } from "@medusajs/ui"
 import {
@@ -11,9 +12,12 @@ import {
 import { useRef, useState } from "react"
 import ErrorMessage from "../error-message"
 
+const startError =
+  "We couldn't start PayPal. Check your shipping rate and try again."
+
 type PayPalPaymentButtonProps = {
   cart: HttpTypes.StoreCart
-  paymentSession: HttpTypes.StorePaymentSession
+  paymentSession?: HttpTypes.StorePaymentSession
   notReady: boolean
   "data-testid"?: string
 }
@@ -33,10 +37,8 @@ const PayPalPaymentButton = (props: PayPalPaymentButtonProps) => {
   const { paymentSession, cart } = props
   // Our provider returns the PayPal API response under data.order. Match that
   // order's intent; PayPal rejects approval when the SDK uses a different one.
-  const order = paymentSession.data?.order as
-    | { intent?: string }
-    | undefined
-  const orderIntent = paymentSession.data?.intent ?? order?.intent
+  const order = paymentSession?.data?.order as { intent?: string } | undefined
+  const orderIntent = paymentSession?.data?.intent ?? order?.intent
   const intent =
     typeof orderIntent === "string" && orderIntent.toUpperCase() === "AUTHORIZE"
       ? "authorize"
@@ -44,7 +46,7 @@ const PayPalPaymentButton = (props: PayPalPaymentButtonProps) => {
 
   return (
     <PayPalScriptProvider
-      key={`${paymentSession.id}-${cart.currency_code}-${intent}`}
+      key={`${cart.id}-${cart.currency_code}-${intent}`}
       options={{
         clientId,
         currency: cart.currency_code.toUpperCase(),
@@ -67,13 +69,12 @@ const PayPalApprovalButton = ({
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [approved, setApproved] = useState(
-    paymentSession.status === "authorized"
+    paymentSession?.status === "authorized"
   )
   const completing = useRef(false)
+  const startedOrderId = useRef<string | null>(null)
 
-  // Providers initialize the PayPal order on the server; never create a second
-  // order in the browser or authorize/capture funds here.
-  const data = paymentSession.data
+  const data = paymentSession?.data
   const orderId = [data?.order_id, data?.orderId, data?.id].find(
     (value): value is string => typeof value === "string" && value.length > 0
   )
@@ -123,8 +124,8 @@ const PayPalApprovalButton = ({
 
   const unavailable = isRejected
     ? "PayPal could not load. Please refresh the page and try again."
-    : !orderId
-    ? "Your PayPal session is unavailable. Please return to Payment and select PayPal again."
+    : paymentSession && !orderId
+    ? "Your PayPal session is unavailable. Please refresh checkout and try again."
     : null
 
   return (
@@ -139,15 +140,23 @@ const PayPalApprovalButton = ({
           disabled={notReady || submitting}
           style={{ layout: "vertical", shape: "rect", label: "pay" }}
           createOrder={async () => {
-            if (!orderId || notReady)
-              throw new Error("PayPal session is not ready")
+            if (notReady) throw new Error("PayPal session is not ready")
             setError(null)
-            return orderId
+            try {
+              // Starting checkout on the server reuses any active PayPal order.
+              const id = orderId ?? (await startPayPalCheckout(cart.id))
+              if (!id) throw new Error("PayPal did not return an order ID")
+              startedOrderId.current = id
+              return id
+            } catch (err) {
+              setError(startError)
+              throw err
+            }
           }}
           onApprove={async ({ orderID }) => {
-            if (orderID !== orderId) {
+            if (orderID !== (startedOrderId.current ?? orderId)) {
               setError(
-                "Your PayPal session changed. Please return to Payment and try again."
+                "Your PayPal session changed. Please refresh checkout and try again."
               )
               return
             }
@@ -160,7 +169,11 @@ const PayPalApprovalButton = ({
             )
           }}
           onError={() => {
-            setError("PayPal could not process your payment. Please try again.")
+            setError((current) =>
+              current === startError
+                ? startError
+                : "PayPal could not process your payment. Please try again."
+            )
           }}
         />
       )}

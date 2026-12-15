@@ -298,6 +298,80 @@ test("selection sends only option_id and invalidates backend cart totals", async
   ])
   assert.deepEqual(tags, ["carts"])
 })
+test("checkout and legacy payment URLs resume at the first unfinished step", async () => {
+  let currentCart
+  const Checkout = load("src/app/[countryCode]/(checkout)/checkout/page.tsx", {
+    "@lib/data/cart": { retrieveCart: async () => currentCart },
+    "@lib/data/customer": {},
+    "@lib/util/shipping": helpers,
+    "@modules/checkout/templates/checkout-form": {},
+    "@modules/checkout/templates/checkout-summary": {},
+    "next/navigation": {
+      redirect: (url) => {
+        throw new Error(url)
+      },
+    },
+  }).default
+  const withAddresses = {
+    ...cart,
+    billing_address: address,
+    email: "test@example.com",
+  }
+  for (const [snapshot, expected] of [
+    [cart, "address"],
+    [withAddresses, "delivery"],
+    [{ ...withAddresses, shipping_methods: [{ id: "sm_1" }] }, "review"],
+  ]) {
+    currentCart = snapshot
+    for (const step of [undefined, "payment"]) {
+      await assert.rejects(
+        Checkout({
+          params: Promise.resolve({ countryCode: "us" }),
+          searchParams: Promise.resolve({ step }),
+        }),
+        { message: `/us/checkout?step=${expected}` }
+      )
+    }
+  }
+})
+
+test("review offers PayPal as soon as shipping is saved and hides it when the rate expires", () => {
+  const React = require("react")
+  const { renderToStaticMarkup } = require("react-dom/server")
+  const Review = load("src/modules/checkout/components/review/index.tsx", {
+    "@lib/util/shipping": helpers,
+    "@modules/common/components/localized-client-link": {
+      default: (props) => React.createElement("a", props),
+    },
+    "../payment-button": {
+      default: () => React.createElement("button", null, "Pay with PayPal"),
+    },
+    "next/navigation": {
+      useSearchParams: () => new URLSearchParams("step=review"),
+      useRouter: () => ({}),
+    },
+  }).default
+  const readyCart = {
+    ...cart,
+    billing_address: address,
+    email: "test@example.com",
+    shipping_methods: [{ id: "sm_1" }],
+    payment_collection: null,
+  }
+  const render = (cart) =>
+    renderToStaticMarkup(React.createElement(Review, { cart }))
+  assert.match(render(readyCart), /<button>Pay with PayPal<\/button>/)
+  const expired = render({ ...readyCart, shipping_methods: [] })
+  assert.match(expired, /Get a current shipping rate/)
+  assert.doesNotMatch(expired, /Pay with PayPal/)
+  const blocked = render({
+    ...readyCart,
+    metadata: { payment_blocker: "Checkout is paused" },
+  })
+  assert.match(blocked, /Checkout is paused/)
+  assert.doesNotMatch(blocked, /Pay with PayPal/)
+})
+
 test("cart and order summaries render backend shipping and totals, including genuine zero", () => {
   const React = require("react")
   const { renderToStaticMarkup } = require("react-dom/server")

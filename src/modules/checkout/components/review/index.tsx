@@ -2,22 +2,31 @@
 
 import { Heading, Text, clx } from "@medusajs/ui"
 
+import { getCheckoutStep } from "@lib/util/shipping"
+import { HttpTypes } from "@medusajs/types"
 import LocalizedClientLink from "@modules/common/components/localized-client-link"
 import PaymentButton from "../payment-button"
-import { useSearchParams } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
+import { useEffect } from "react"
 
-const Review = ({ cart }: { cart: any }) => {
+const Review = ({ cart }: { cart: HttpTypes.StoreCart }) => {
   const searchParams = useSearchParams()
+  const router = useRouter()
 
   const isOpen = searchParams.get("step") === "review"
+  const nextStep = getCheckoutStep(cart)
+  const readyForReview = nextStep === "review"
+  const blocker = cart.metadata?.payment_blocker
+  const expires = cart.metadata?.quote_expires
 
-  const paidByGiftcard =
-    cart?.gift_cards && cart?.gift_cards?.length > 0 && cart?.total === 0
-
-  const previousStepsCompleted =
-    cart.shipping_address &&
-    cart.shipping_methods.length > 0 &&
-    (cart.payment_collection || paidByGiftcard)
+  useEffect(() => {
+    if (!isOpen || !readyForReview || typeof expires !== "number") return
+    const timer = window.setTimeout(
+      () => router.refresh(),
+      Math.max(0, expires - Date.now())
+    )
+    return () => window.clearTimeout(timer)
+  }, [expires, isOpen, readyForReview, router])
 
   return (
     <div className="bg-white">
@@ -34,19 +43,25 @@ const Review = ({ cart }: { cart: any }) => {
           Review
         </Heading>
       </div>
-      {isOpen && !previousStepsCompleted && (
+      {isOpen && !readyForReview && (
         <LocalizedClientLink
           className="underline"
-          href={
-            cart.shipping_methods?.length
-              ? "/checkout?step=payment"
-              : "/checkout?step=delivery"
-          }
+          href={`/checkout?step=${nextStep}`}
         >
-          Refresh shipping and payment details
+          {nextStep === "address"
+            ? "Complete your shipping address"
+            : "Get a current shipping rate"}
         </LocalizedClientLink>
       )}
-      {isOpen && previousStepsCompleted && (
+      {isOpen && readyForReview && typeof blocker === "string" && (
+        <p role="status">
+          {blocker}{" "}
+          <LocalizedClientLink className="underline" href="/contact">
+            Contact Stalux
+          </LocalizedClientLink>
+        </p>
+      )}
+      {isOpen && readyForReview && !blocker && (
         <>
           <div className="flex items-start gap-x-1 w-full mb-6">
             <div className="w-full">

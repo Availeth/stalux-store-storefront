@@ -27,6 +27,17 @@ export function shippingAddressError(
   return null
 }
 
+export function getCheckoutStep(cart: HttpTypes.StoreCart) {
+  if (
+    !cart.email ||
+    !cart.billing_address ||
+    shippingAddressError(cart.shipping_address)
+  ) {
+    return "address"
+  }
+  return cart.shipping_methods?.length ? "review" : "delivery"
+}
+
 // Changing a shipping method must not invalidate quotes; changing its inputs must.
 export function shippingRatesKey(cart: HttpTypes.StoreCart): string {
   return JSON.stringify([

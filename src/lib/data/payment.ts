@@ -1,31 +1,12 @@
 "use server"
 
-import { sdk } from "@lib/config"
-import { getAuthHeaders } from "./cookies"
-import { HttpTypes } from "@medusajs/types"
+import { beginPayment } from "@lib/commerce/payment"
 
-export const listCartPaymentMethods = async (regionId: string) => {
-  const headers = {
-    ...(await getAuthHeaders()),
+export async function startPayPalCheckout(cartId: string) {
+  try {
+    const attempt = await beginPayment(cartId)
+    return attempt.paypal_order_id
+  } catch {
+    return null
   }
-
-  return sdk.client
-    .fetch<HttpTypes.StorePaymentProviderListResponse>(
-      `/store/payment-providers`,
-      {
-        method: "GET",
-        query: { region_id: regionId },
-        headers,
-        // Region payment settings can change independently of this storefront.
-        cache: "no-store",
-      }
-    )
-    .then(({ payment_providers }) =>
-      payment_providers.sort((a, b) => {
-        return a.id > b.id ? 1 : -1
-      })
-    )
-    .catch(() => {
-      return null
-    })
 }

@@ -7,7 +7,6 @@ import {
   catalogProducts,
   catalogVariant,
   region,
-  paypalProvider,
   shippingOption,
 } from "./catalog"
 import {
@@ -28,7 +27,7 @@ import {
   readOrder,
   requestOrderTransfer,
 } from "./orders"
-import { beginPayment, completePayment } from "./payment"
+import { completePayment } from "./payment"
 
 type StoreRequest = Pick<RequestInit, "method" | "cache"> & {
   query?: Record<string, unknown>
@@ -59,11 +58,6 @@ type Storefront = {
       addShippingMethod: StoreAction<[string, { option_id: string }]>
       complete: StoreAction<[string], HttpTypes.StoreCompleteCartResponse>
       transferCart: StoreAction<[string]>
-    }
-    payment: {
-      initiatePaymentSession: StoreAction<
-        [{ id: string }, { provider_id: string }]
-      >
     }
     customer: {
       update: StoreAction<
@@ -153,13 +147,6 @@ async function storeFetch<T>(path: string, init?: StoreRequest): Promise<T> {
       }
       break
     }
-    case "payment-providers":
-      result = {
-        payment_providers: process.env.PAYPAL_CLIENT_ID
-          ? [{ id: paypalProvider }]
-          : [],
-      }
-      break
     case "customers":
       result = await customerView()
       break
@@ -208,17 +195,6 @@ export const postgresStorefront = {
           and not exists(select 1 from commerce.payments where cart_id=$1 and status <> 'released')`,
             [id, customer.id]
           )
-      },
-    },
-    payment: {
-      initiatePaymentSession: async (
-        cart: { id: string },
-        data: { provider_id: string }
-      ) => {
-        if (data.provider_id !== paypalProvider)
-          throw new CommerceError("Choose PayPal to continue")
-        await beginPayment(cart.id)
-        return { cart: await displayCart(cart.id) }
       },
     },
     customer: {

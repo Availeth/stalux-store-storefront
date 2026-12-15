@@ -238,27 +238,6 @@ export async function setShippingMethod({
     .catch(medusaError)
 }
 
-export async function initiatePaymentSession(
-  cart: HttpTypes.StoreCart,
-  data: HttpTypes.StoreInitializePaymentSession
-) {
-  const headers = {
-    ...(await getAuthHeaders()),
-  }
-
-  return sdk.store.payment
-    .initiatePaymentSession(cart, data, {}, headers)
-    .then(async () => {
-      const cartCacheTag = await getCacheTag("carts")
-      revalidateTag(cartCacheTag)
-      return { error: null }
-    })
-    .catch(() => ({
-      error:
-        "We couldn't start payment. Check the shipping rate and try again, or contact Stalux.",
-    }))
-}
-
 export async function applyPromotions(codes: string[]) {
   const cartId = await getCartId()
 

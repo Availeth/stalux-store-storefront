@@ -8,15 +8,23 @@ const React = require("react")
 function checkout({
   data = { order_id: "paypal_order" },
   status = "pending",
+  existingSession = true,
   clientId = "sandbox_client",
   script = { isResolved: true },
   notReady = false,
+  start = async () => "paypal_new_order",
   complete = async () => undefined,
 } = {}) {
   let index = 0
   const hooks = []
   const errors = []
-  const state = { calls: [], buttons: null, options: null, retry: null }
+  const state = {
+    starts: [],
+    calls: [],
+    buttons: null,
+    options: null,
+    retry: null,
+  }
   const mocks = {
     react: {
       useState(initial) {
@@ -25,7 +33,7 @@ function checkout({
         return [
           hooks[key],
           (value) => {
-            hooks[key] = value
+            hooks[key] = typeof value === "function" ? value(hooks[key]) : value
           },
         ]
       },
@@ -39,6 +47,12 @@ function checkout({
       placeOrder: async (id) => {
         state.calls.push(id)
         return complete()
+      },
+    },
+    "@lib/data/payment": {
+      startPayPalCheckout: async (id) => {
+        state.starts.push(id)
+        return start()
       },
     },
     "@medusajs/ui": {
@@ -102,12 +116,14 @@ function checkout({
       visit(
         React.createElement(Component, {
           cart: { id: "cart_checkout", currency_code: "usd" },
-          paymentSession: {
-            id: "payses_checkout",
-            provider_id: "pp_paypal_default",
-            status,
-            data,
-          },
+          paymentSession: existingSession
+            ? {
+                id: "payses_checkout",
+                provider_id: "pp_paypal_default",
+                status,
+                data,
+              }
+            : undefined,
           notReady,
         })
       )
@@ -129,6 +145,7 @@ test("opens the backend order with matching currency and intent; completes only 
   assert.equal(state.options.currency, "USD")
   assert.equal(state.options.intent, "capture")
   assert.equal(await state.buttons.createOrder(), "paypal_order")
+  assert.deepEqual(state.starts, [])
   assert.deepEqual(state.calls, [])
   await state.buttons.onApprove({ orderID: "other_order" })
   assert.deepEqual(state.calls, [])
@@ -136,6 +153,32 @@ test("opens the backend order with matching currency and intent; completes only 
   assert.match(state.error, /session changed/)
   await state.buttons.onApprove({ orderID: "paypal_order" })
   assert.deepEqual(state.calls, ["cart_checkout"])
+})
+
+test("shows PayPal before there is a session and starts payment on click", async () => {
+  const state = checkout({ existingSession: false })
+  assert.deepEqual(state.starts, [])
+  assert.equal(state.options.intent, "capture")
+  assert.equal(await state.buttons.createOrder(), "paypal_new_order")
+  assert.deepEqual(state.starts, ["cart_checkout"])
+  assert.deepEqual(state.calls, [])
+
+  await state.buttons.onApprove({ orderID: "other_order" })
+  assert.deepEqual(state.calls, [])
+  await state.buttons.onApprove({ orderID: "paypal_new_order" })
+  assert.deepEqual(state.calls, ["cart_checkout"])
+})
+
+test("a failed PayPal start leaves the button available for retry", async () => {
+  let orderId = null
+  const state = checkout({ existingSession: false, start: async () => orderId })
+  await assert.rejects(state.buttons.createOrder(), /order ID/)
+  state.buttons.onError()
+  state.render()
+  assert.match(state.error, /couldn't start PayPal/)
+  orderId = "retry_order"
+  assert.equal(await state.buttons.createOrder(), orderId)
+  assert.deepEqual(state.calls, [])
 })
 
 test("matches the nested PayPal order intent returned by the backend", async () => {
