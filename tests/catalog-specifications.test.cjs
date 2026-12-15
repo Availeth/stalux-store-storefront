@@ -26,6 +26,7 @@ function load(relative, dependencies = {}) {
 
 const specifications = load("src/lib/util/product-specifications.ts")
 const catalog = load("src/lib/util/catalog-categories.ts")
+const parcelWeight = load("src/app/admin/parcel-weight.ts")
 const { parseCatalogSearch, productMatchesCatalogFilters } = load(
   "src/lib/util/catalog-filters.ts",
   {
@@ -54,6 +55,7 @@ test("admin product forms handle empty responses and preserve the submit button"
       ],
     },
     "./actions": {},
+    "./parcel-weight": parcelWeight,
     "./admin.module.css": { default: {} },
     "@lib/commerce/specifications/model": {},
     "@lib/commerce/specifications/defaults": {},
@@ -93,6 +95,7 @@ test("editor keeps the selected category when deeper levels are optional", () =>
   const model = load("src/lib/commerce/specifications/model.ts")
   const { ProductEditor } = load("src/app/admin/forms.tsx", {
     "./actions": { writeAdmin: async () => ({}) },
+    "./parcel-weight": parcelWeight,
     "./admin.module.css": { default: {} },
     "@lib/commerce/specifications/model": model,
     "@lib/commerce/specifications/defaults": load(
@@ -123,7 +126,11 @@ test("editor keeps the selected category when deeper levels are optional", () =>
           product: { id: "demo", title: "Test part", category_id, display: {} },
           categories,
           templates: [],
-          pricing: { price_cents: 12550, quantity: 6 },
+          pricing: {
+            price_cents: 12550,
+            quantity: 6,
+            parcel: { weight: 1001, length: 10, width: 8, height: 3 },
+          },
           suppliers: [],
         },
       })
@@ -132,11 +139,15 @@ test("editor keeps the selected category when deeper levels are optional", () =>
   assert.match(root, /Pricing, stock and shipping/)
   assert.match(root, /name="quantity"[^>]*value="6"/)
   assert.match(root, /name="price"[^>]*value="125.50"/)
+  assert.match(
+    root,
+    /Packed weight \(kg\).*name="weight_kg"[^>]*value="1\.001"/
+  )
   for (const name of [
     "price",
     "supplier_id",
     "quantity",
-    "weight",
+    "weight_kg",
     "length",
     "width",
     "height",

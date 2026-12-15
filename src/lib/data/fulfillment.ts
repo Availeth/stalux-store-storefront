@@ -50,4 +50,10 @@ export const calculatePriceForShippingOption = async (
       }
     )
     .then(({ shipping_option }) => shipping_option)
+    .catch((error: unknown) => {
+      // Return a safe result across the server action boundary for empty quotes.
+      if (error instanceof Error && "status" in error && error.status === 422)
+        return null
+      throw error
+    })
 }

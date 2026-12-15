@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react"
 import { adminLogin, writeAdmin } from "./actions"
+import { convertParcelWeight } from "./parcel-weight"
 import styles from "./admin.module.css"
 import {
   categoryPath,
@@ -575,10 +576,14 @@ export function ProductEditor({ data }: { data: Editor }) {
           </div>
           <div className={styles.grid}>
             <Input
-              label="Packed weight (g)"
+              label="Packed weight (kg)"
               type="number"
-              name="weight"
-              initial={pricing?.parcel?.weight}
+              name="weight_kg"
+              initial={
+                pricing?.parcel?.weight == null
+                  ? undefined
+                  : convertParcelWeight(pricing.parcel.weight, "kg")
+              }
             />
             <Input
               label="Packed length (cm)"
@@ -599,6 +604,7 @@ export function ProductEditor({ data }: { data: Editor }) {
               initial={pricing?.parcel?.height}
             />
           </div>
+          <p>Enter 500 g as 0.5 kg and 300 mm as 30 cm.</p>
           <details
             className={styles.originOverride}
             open={!!pricing?.origin_override}

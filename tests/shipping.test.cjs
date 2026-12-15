@@ -151,7 +151,10 @@ test("options and calculations send cart ID without caching and propagate failur
         client: {
           fetch: async (url, init) => {
             calls.push({ url, init })
-            if (fail) throw new Error("Carrier unavailable")
+            if (fail)
+              throw Object.assign(new Error("Carrier unavailable"), {
+                status: fail,
+              })
             return url.endsWith("/calculate")
               ? {
                   shipping_option: {
@@ -183,7 +186,12 @@ test("options and calculations send cart ID without caching and propagate failur
   assert.equal(calls[1].init.method, "POST")
   assert.equal(JSON.stringify(calls[1].init.body), '{"cart_id":"cart_test"}')
   assert.equal(calls[1].init.cache, "no-store")
-  fail = true
+  fail = 422
+  assert.equal(
+    await actions.calculatePriceForShippingOption("so_test", "cart_test"),
+    null
+  )
+  fail = 502
   await assert.rejects(
     actions.listCartShippingMethods("cart_test"),
     /Carrier unavailable/

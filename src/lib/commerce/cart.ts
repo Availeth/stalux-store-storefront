@@ -262,7 +262,7 @@ export async function displayCart(id: string) {
       payment_blocker: activePayment
         ? null
         : cart.shipping_address && !totals.taxConfigured
-        ? "Online checkout is unavailable for this destination. Contact us for a quote."
+        ? "Payment is unavailable until we can confirm taxes for this destination."
         : paymentBlocker(),
       quote_expires: activePayment ? null : quote?.expires,
     },

@@ -94,20 +94,25 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
               option.price_type === "calculated"
                 ? await calculatePriceForShippingOption(option.id, cart.id)
                 : option
-            return shippingOptionAmount(quoted)
+            return quoted ? shippingOptionAmount(quoted) : null
           })
         )
         if (cancelled) return
         const nextRates: Record<string, Rate> = {}
         results.forEach((result, index) => {
           nextRates[methods[index].id] =
-            result.status === "fulfilled"
-              ? { amount: result.value }
-              : {
+            result.status === "rejected"
+              ? {
                   error: methods[index].insufficient_inventory
                     ? "Unavailable for the quantities in your cart."
                     : "Rate unavailable. Please retry.",
                 }
+              : result.value === null
+              ? {
+                  error:
+                    "Shippo returned no rate for this package and address. Check your address or contact us for a shipping quote.",
+                }
+              : { amount: result.value }
         })
         setRates(nextRates)
       } catch {

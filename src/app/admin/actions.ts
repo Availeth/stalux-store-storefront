@@ -16,6 +16,7 @@ import type { Entries, Template } from "@lib/commerce/specifications/model"
 import { checkPayPalWebhook } from "@lib/commerce/paypal"
 import { usStateCode } from "@lib/util/us-states"
 import { randomUUID } from "node:crypto"
+import { convertParcelWeight } from "./parcel-weight"
 
 export type ActionState = {
   error?: string
@@ -113,14 +114,19 @@ export async function writeAdmin(
         }
       }
       const read = (key: string) => value(form, key)
-      const decimals = ["weight", "length", "width", "height"].map(read)
-      const [weight, length, width, height] = decimals.map(Number)
+      const decimals = ["weight_kg", "length", "width", "height"].map(read)
+      const [weightKg, length, width, height] = decimals.map(Number)
       const pricing = {
         price_cents: centsFromDecimal(read("price")),
         supplier_id: read("supplier_id") || null,
         quantity: Number(read("quantity") || NaN),
         parcel: decimals.every(Boolean)
-          ? { weight, length, width, height }
+          ? {
+              weight: convertParcelWeight(weightKg, "g"),
+              length,
+              width,
+              height,
+            }
           : null,
         origin_override: read("override_street")
           ? {

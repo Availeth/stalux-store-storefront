@@ -352,7 +352,7 @@ test("password sign-in grants only the permissions of the current staff role", a
     price: "123.45",
     quantity: "0",
     supplier_id: "s1",
-    weight: "500",
+    weight_kg: "1.001",
     length: "12.5",
     width: "10",
     height: "8",
@@ -360,6 +360,9 @@ test("password sign-in grants only the permissions of the current staff role", a
   }
   const publish = new FormData()
   for (const [key, value] of Object.entries(fields)) publish.set(key, value)
+  publish.delete("weight_kg")
+  assert.match((await writeAdmin({}, publish)).error, /packed weight \(kg\)/)
+  publish.set("weight_kg", fields.weight_kg)
   await assert.rejects(writeAdmin({}, publish), {
     digest: /^NEXT_REDIRECT;[^;]+;\/admin\?section=products&id=/,
   })
@@ -369,6 +372,7 @@ test("password sign-in grants only the permissions of the current staff role", a
   assert.equal(product.variants[0].calculated_price.calculated_amount, 123.45)
   const { pricing } = await catalogEditor(product.id)
   assert.equal(pricing.supplier_id, "s1")
+  assert.equal(pricing.parcel.weight, 1001)
   assert.equal(pricing.parcel.length, 12.5)
   await assert.rejects(staffAccess("operations"), { status: 403 })
   await assert.rejects(staffAccess(), { status: 403 })
@@ -1114,6 +1118,52 @@ test("live checkout requires shipping and worker settings and never allows sandb
     if (vercel === undefined) delete process.env.VERCEL_ENV
     else process.env.VERCEL_ENV = vercel
   }
+})
+
+test("retry after correcting package dimensions adds the Shippo rate once while tax is pending", async (t) => {
+  const { displayCart } = require("../src/lib/commerce/cart.ts")
+  const id = await create([["i2", 1]])
+  await changeCart(id, {
+    shipping_address: {
+      ...buyer,
+      province: "NY",
+      city: "New York",
+      postal_code: "10011",
+    },
+  })
+  const original = (
+    await db.query("select parcel from commerce.items where id='i2'")
+  ).rows[0].parcel
+  const setParcel = (parcel) =>
+    db.query("update commerce.items set parcel=$1 where id='i2'", [parcel])
+  t.after(() => setParcel(original))
+  t.mock.method(global, "fetch", async (_, init) => {
+    const [parcel] = JSON.parse(init.body).parcels
+    assert.equal(parcel.distance_unit, "cm")
+    if (parcel.length === "300") return Response.json({ rates: [] })
+    assert.equal(parcel.length, "30")
+    return Response.json({
+      rates: [
+        {
+          object_id: "ground",
+          provider: "USPS",
+          currency: "USD",
+          amount: "7.80",
+        },
+      ],
+    })
+  })
+  await setParcel({ length: 300, width: 200, height: 250, weight: 350 })
+  await assert.rejects(quoteCart(id), { status: 422 })
+  assert.equal((await displayCart(id)).shipping_methods.length, 0)
+  await setParcel({ length: 30, width: 20, height: 25, weight: 350 })
+  await quoteCart(id)
+  await chooseShipping(id, "shippo-us")
+  const { cart } = await chooseShipping(id, "shippo-us")
+  assert.equal(cart.tax_configured, false)
+  assert.equal(cart.shipping_methods[0].name, "USPS")
+  assert.equal(cart.shipping_subtotal, 7.8)
+  assert.equal(cart.total, 107.8)
 })
 
 test("missing tax rules block payment, explicit zero rates work and expired rates cannot be used", async () => {

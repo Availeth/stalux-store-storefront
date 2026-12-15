@@ -289,7 +289,7 @@ export async function saveProduct(
       if (!supplier_id) problems.push("Choose a supplier.")
       if (!validParcel(parcel))
         problems.push(
-          "Enter the packed weight (g) and length, width and height (cm)."
+          "Enter the packed weight (kg) and length, width and height (cm)."
         )
     }
     if (problems.length) throw new CommerceError(problems.join(" "))
