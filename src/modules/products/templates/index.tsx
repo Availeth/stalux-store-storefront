@@ -1,4 +1,5 @@
 import React, { Suspense } from "react"
+import { getCartQuantities } from "@lib/data/cart-quantities"
 
 import ImageGallery from "@modules/products/components/image-gallery"
 import ProductActions from "@modules/products/components/product-actions"
@@ -22,7 +23,7 @@ type ProductTemplateProps = {
   specifications?: ProductSpecifications
 }
 
-const ProductTemplate: React.FC<ProductTemplateProps> = ({
+const ProductTemplate: React.FC<ProductTemplateProps> = async ({
   product,
   region,
   countryCode,
@@ -100,6 +101,7 @@ const ProductTemplate: React.FC<ProductTemplateProps> = ({
                 key={product.id}
                 product={product}
                 region={region}
+                cartQuantities={await getCartQuantities()}
               />
               <ProductOnboardingCta />
             </div>

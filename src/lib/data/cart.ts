@@ -1,11 +1,13 @@
 "use server"
 
 import { sdk } from "@lib/config"
+import { CommerceError } from "@lib/commerce/db"
 import medusaError from "@lib/util/medusa-error"
 import { shippingAddressError } from "@lib/util/shipping"
 import { HttpTypes } from "@medusajs/types"
 import { revalidateTag } from "next/cache"
 import { redirect } from "next/navigation"
+import { cache } from "react"
 import {
   getAuthHeaders,
   getCacheOptions,
@@ -27,10 +29,11 @@ export async function retrieveCart(cartId?: string, fields?: string) {
   fields ??=
     "*items, *region, *items.product, *items.variant, *items.thumbnail, *items.metadata, +items.total, *promotions, +shipping_methods.name"
 
-  if (!id) {
-    return null
-  }
+  return id ? readCart(id, fields) : null
+}
 
+// Share the cart between the header, notices and purchase controls for this render.
+const readCart = cache(async (id: string, fields: string) => {
   const headers = {
     ...(await getAuthHeaders()),
   }
@@ -51,7 +54,7 @@ export async function retrieveCart(cartId?: string, fields?: string) {
     })
     .then(({ cart }: { cart: HttpTypes.StoreCart }) => cart)
     .catch(() => null)
-}
+})
 
 export async function getOrSetCart(countryCode: string) {
   const [region, existingCart, headers] = await Promise.all([
@@ -115,6 +118,22 @@ export async function updateCart(data: HttpTypes.StoreUpdateCart) {
     .catch(medusaError)
 }
 
+async function changeCartQuantity(change: () => Promise<unknown>) {
+  try {
+    await change()
+  } catch (error) {
+    // Return expected failures as data so production does not redact the message.
+    if (!(error instanceof CommerceError) || error.status >= 500) throw error
+    // Another tab or a stock change may have made the rendered limit stale.
+    revalidateTag(await getCacheTag("carts"))
+    return { error: error.message }
+  }
+
+  revalidateTag(await getCacheTag("carts"))
+  revalidateTag(await getCacheTag("fulfillment"))
+  return { error: null }
+}
+
 export async function addToCart({
   variantId,
   quantity,
@@ -124,38 +143,17 @@ export async function addToCart({
   quantity: number
   countryCode: string
 }) {
-  if (!variantId) {
-    throw new Error("Missing variant ID when adding to cart")
-  }
+  if (!variantId) return { error: "Select a variant before adding to cart." }
 
-  const cart = await getOrSetCart(countryCode)
-
-  if (!cart) {
-    throw new Error("Error retrieving or creating cart")
-  }
-
-  const headers = {
-    ...(await getAuthHeaders()),
-  }
-
-  await sdk.store.cart
-    .createLineItem(
+  return changeCartQuantity(async () => {
+    const cart = await getOrSetCart(countryCode)
+    return sdk.store.cart.createLineItem(
       cart.id,
-      {
-        variant_id: variantId,
-        quantity,
-      },
+      { variant_id: variantId, quantity },
       {},
-      headers
+      await getAuthHeaders()
     )
-    .then(async () => {
-      const cartCacheTag = await getCacheTag("carts")
-      revalidateTag(cartCacheTag)
-
-      const fulfillmentCacheTag = await getCacheTag("fulfillment")
-      revalidateTag(fulfillmentCacheTag)
-    })
-    .catch(medusaError)
+  })
 }
 
 export async function updateLineItem({
@@ -165,30 +163,18 @@ export async function updateLineItem({
   lineId: string
   quantity: number
 }) {
-  if (!lineId) {
-    throw new Error("Missing lineItem ID when updating line item")
-  }
-
   const cartId = await getCartId()
+  if (!lineId || !cartId) return { error: "Please refresh your cart." }
 
-  if (!cartId) {
-    throw new Error("Missing cart ID when updating line item")
-  }
-
-  const headers = {
-    ...(await getAuthHeaders()),
-  }
-
-  await sdk.store.cart
-    .updateLineItem(cartId, lineId, { quantity }, {}, headers)
-    .then(async () => {
-      const cartCacheTag = await getCacheTag("carts")
-      revalidateTag(cartCacheTag)
-
-      const fulfillmentCacheTag = await getCacheTag("fulfillment")
-      revalidateTag(fulfillmentCacheTag)
-    })
-    .catch(medusaError)
+  return changeCartQuantity(async () =>
+    sdk.store.cart.updateLineItem(
+      cartId,
+      lineId,
+      { quantity },
+      {},
+      await getAuthHeaders()
+    )
+  )
 }
 
 export async function deleteLineItem(lineId: string) {

@@ -412,6 +412,104 @@ test("catalog and cart use stock regardless of legacy expiration dates", async (
   await assert.rejects(create([["i3", 11]]), /insufficient/)
 })
 
+test("purchase limits distinguish zero stock, backorders and the per-line cap", () => {
+  const { purchaseQuantities } = require("../src/lib/util/cart-quantity.ts")
+  const variant = { id: "part", manage_inventory: true, inventory_quantity: 0 }
+  const cart = new Map([["part", 1]])
+  assert.deepEqual(purchaseQuantities(variant, cart), {
+    inCart: 1,
+    remaining: 0,
+    limit: 0,
+    atLimit: false,
+  })
+  for (const change of [
+    { allow_backorder: true },
+    { manage_inventory: false },
+    { inventory_quantity: 1200 },
+  ]) {
+    assert.equal(
+      purchaseQuantities({ ...variant, ...change }, cart).remaining,
+      998
+    )
+  }
+})
+
+test("adding the last unit twice returns a safe message and keeps one in the cart", async (t) => {
+  const {
+    addToCart,
+    retrieveCart,
+    updateLineItem,
+    deleteLineItem,
+  } = require("../src/lib/data/cart.ts")
+  const { getCartQuantities } = require("../src/lib/data/cart-quantities.ts")
+  jar.clear()
+  t.after(() => jar.clear())
+
+  const motor = { variantId: "i1", quantity: 1, countryCode: "us" }
+  assert.deepEqual(await addToCart(motor), { error: null })
+  assert.deepEqual(await addToCart(motor), {
+    error: "All available units are already in your cart.",
+  })
+  const { items } = await retrieveCart()
+  assert.equal(items.length, 1)
+  assert.equal(items[0].quantity, 1)
+  const lineId = items[0].id
+  const update = await updateLineItem({ lineId, quantity: 2 })
+  assert.match(update.error, /insufficient stock/)
+  assert.equal((await getCartQuantities()).get("i1"), 1)
+  await deleteLineItem(lineId)
+  assert.equal((await getCartQuantities()).has("i1"), false)
+  assert.deepEqual(await addToCart(motor), { error: null })
+})
+
+test("partial adds respect remaining stock per variant and recover after a stock change", async (t) => {
+  const {
+    addToCart,
+    retrieveCart,
+    updateLineItem,
+  } = require("../src/lib/data/cart.ts")
+  const { getCartQuantities } = require("../src/lib/data/cart-quantities.ts")
+  const {
+    lineLimit,
+    purchaseQuantities,
+  } = require("../src/lib/util/cart-quantity.ts")
+  await create([
+    ["i1", 1],
+    ["i2", 6],
+  ])
+  t.after(async () => {
+    jar.clear()
+    await db.exec(
+      "update commerce.items set confirmed_quantity=10 where id='i2'"
+    )
+  })
+  const inCart = await getCartQuantities()
+  const { products } = await catalogProducts({ id: ["p1", "p2"] })
+  for (const {
+    variants: [variant],
+  } of products) {
+    const { remaining, atLimit } = purchaseQuantities(variant, inCart)
+    assert.equal(remaining, variant.id === "i1" ? 0 : 4)
+    assert.equal(atLimit, variant.id === "i1")
+  }
+  const sensor = { variantId: "i2", quantity: 4, countryCode: "us" }
+  await db.exec("update commerce.items set confirmed_quantity=8 where id='i2'")
+  assert.deepEqual(await addToCart(sensor), {
+    error: "You can add 2 more units to your cart.",
+  })
+  assert.equal((await getCartQuantities()).get("i2"), 6)
+  assert.deepEqual(await addToCart({ ...sensor, quantity: 2 }), { error: null })
+  const item = (await retrieveCart()).items.find(
+    (item) => item.variant_id === "i2"
+  )
+  assert.equal(item.quantity, 8)
+  assert.equal(lineLimit(item.variant), 8)
+  assert.deepEqual(await updateLineItem({ lineId: item.id, quantity: 3 }), {
+    error: null,
+  })
+  assert.equal((await getCartQuantities()).get("i2"), 3)
+})
+
 test("rejects incomplete PayPal configuration before creating a payment attempt", async () => {
   const id = await create([["i2", 1]])
   await quoteCart(id)

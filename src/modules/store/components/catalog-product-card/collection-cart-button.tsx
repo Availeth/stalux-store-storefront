@@ -28,14 +28,11 @@ export default function CollectionCartButton({
     setError(null)
 
     try {
-      await addToCart({ variantId, quantity: 1, countryCode })
-      setAdded(true)
-    } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Unable to add to cart. Please try again."
-      )
+      const result = await addToCart({ variantId, quantity: 1, countryCode })
+      setError(result.error)
+      setAdded(!result.error)
+    } catch {
+      setError("Unable to add this item. Please check your cart and try again.")
     } finally {
       setIsAdding(false)
     }

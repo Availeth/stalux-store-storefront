@@ -2,6 +2,7 @@
 
 import { addToCart } from "@lib/data/cart"
 import { useIntersection } from "@lib/hooks/use-in-view"
+import { purchaseQuantities } from "@lib/util/cart-quantity"
 import { HttpTypes } from "@medusajs/types"
 import OptionSelect from "@modules/products/components/product-actions/option-select"
 import { isEqual } from "lodash"
@@ -16,6 +17,7 @@ import PurchaseControls, {
 type ProductActionsProps = {
   product: HttpTypes.StoreProduct
   region: HttpTypes.StoreRegion
+  cartQuantities: ReadonlyMap<string, number>
   disabled?: boolean
 }
 
@@ -30,6 +32,7 @@ const optionsAsKeymap = (
 
 export default function ProductActions({
   product,
+  cartQuantities,
   disabled,
 }: ProductActionsProps) {
   const pathname = usePathname()
@@ -90,14 +93,15 @@ export default function ProductActions({
 
   const availableStock = Math.max(0, selectedVariant?.inventory_quantity ?? 0)
   const tracksInventory = selectedVariant?.manage_inventory === true
-  const orderLimit =
-    tracksInventory && !selectedVariant?.allow_backorder
-      ? availableStock
-      : Number.MAX_SAFE_INTEGER
-  const maxQuantity = Math.max(1, orderLimit)
+  const { inCart, limit, remaining, atLimit } = purchaseQuantities(
+    selectedVariant,
+    cartQuantities
+  )
+  const maxQuantity = Math.max(1, remaining)
   const quantity =
     requestedQuantity === "" ? "" : Math.min(requestedQuantity, maxQuantity)
-  const exceedsStock = tracksInventory && availableStock < (quantity || 1)
+  const exceedsStock =
+    tracksInventory && availableStock < inCart + (quantity || 1)
   let availability: PurchaseControlsProps["availability"] = null
   if (selectedVariant) {
     availability = "In Stock"
@@ -110,8 +114,9 @@ export default function ProductActions({
 
   const optionsDisabled = !!disabled || isAdding
   const quoteOnly =
-    selectedVariant && (orderLimit < 1 || !selectedVariant.calculated_price)
-  const purchaseDisabled = optionsDisabled || !selectedVariant || !!quoteOnly
+    selectedVariant && (!limit || !selectedVariant.calculated_price)
+  const purchaseDisabled =
+    optionsDisabled || !selectedVariant || !!quoteOnly || atLimit
 
   const handleQuantityChange = (next: number | "") => {
     if (next !== "" && !Number.isSafeInteger(next)) return
@@ -134,17 +139,14 @@ export default function ProductActions({
     setError(null)
 
     try {
-      await addToCart({
+      const result = await addToCart({
         variantId: selectedVariant.id,
         quantity,
         countryCode,
       })
-    } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Unable to add to cart. Please try again."
-      )
+      setError(result.error)
+    } catch {
+      setError("Unable to add this item. Please check your cart and try again.")
     } finally {
       setIsAdding(false)
     }
@@ -152,6 +154,8 @@ export default function ProductActions({
 
   const purchaseControls: PurchaseControlsProps = {
     availability,
+    inCart,
+    atLimit,
     quotePart: quoteOnly
       ? String(
           selectedVariant.metadata?.manufacturer_part_number ||

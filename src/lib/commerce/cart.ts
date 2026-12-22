@@ -1,6 +1,7 @@
 import "server-only"
 import { createHash, randomUUID } from "node:crypto"
 import { cookies } from "next/headers"
+import { MAX_LINE_QUANTITY } from "../util/cart-quantity"
 import { usStateCode } from "../util/us-states"
 import { paymentBlocker } from "./readiness"
 import { shippingAddressError } from "../util/shipping"
@@ -175,7 +176,7 @@ export function displayLines(items: PaymentSnapshot["items"]) {
         title: item.title,
         manage_inventory: true,
         allow_backorder: false,
-        inventory_quantity: Math.max(item.quantity, item.available),
+        inventory_quantity: item.available,
         options: [],
         product: { handle: item.product_handle },
       },
@@ -392,7 +393,7 @@ export async function changeLine(
   if (
     !Number.isSafeInteger(quantity) ||
     quantity < 0 ||
-    quantity > 999 ||
+    quantity > MAX_LINE_QUANTITY ||
     (variantId && !quantity)
   ) {
     throw new CommerceError("Enter a valid quantity")
@@ -407,7 +408,9 @@ export async function changeLine(
     )
     const itemId = variantId ?? line?.item_id
     if (!itemId) throw new CommerceError("Item is unavailable", 404)
-    const next = variantId ? quantity + (line?.quantity ?? 0) : quantity
+    // Adds are incremental. Editing a cart line replaces its quantity.
+    const inCart = variantId ? line?.quantity ?? 0 : 0
+    const next = quantity + inCart
     if (!next)
       await db.query(
         "delete from commerce.cart_items where cart_id=$1 and item_id=$2",
@@ -420,8 +423,26 @@ export async function changeLine(
         [itemId],
         db
       )
-      if (!item || next > 999 || next > item.available)
-        throw new CommerceError("There is insufficient stock for this quantity")
+      if (next > MAX_LINE_QUANTITY)
+        throw new CommerceError(
+          `You can order up to ${MAX_LINE_QUANTITY} units of this item.`
+        )
+      if (!item || next > item.available) {
+        const remaining = (item?.available ?? 0) - inCart
+        if (inCart && remaining === 0)
+          throw new CommerceError(
+            "All available units are already in your cart."
+          )
+        if (inCart && remaining > 0)
+          throw new CommerceError(
+            `You can add ${remaining} more ${
+              remaining === 1 ? "unit" : "units"
+            } to your cart.`
+          )
+        throw new CommerceError(
+          "There is insufficient stock for this quantity. Please review your cart."
+        )
+      }
       await db.query(
         `insert into commerce.cart_items(id,cart_id,item_id,quantity) values($1,$2,$3,$4)
         on conflict(cart_id,item_id) do update set quantity=excluded.quantity`,

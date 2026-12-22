@@ -208,6 +208,7 @@ function cartActions(cartId = "cart_test") {
     selections = [],
     tags = []
   const actions = load("src/lib/data/cart.ts", {
+    "@lib/commerce/db": {},
     "@lib/config": {
       sdk: {
         store: {

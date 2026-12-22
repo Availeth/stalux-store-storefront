@@ -1,6 +1,8 @@
 import { HttpTypes } from "@medusajs/types"
 
 import LocalizedClientLink from "@modules/common/components/localized-client-link"
+import { getCartQuantities } from "@lib/data/cart-quantities"
+import { purchaseQuantities } from "@lib/util/cart-quantity"
 import { getProductPrice } from "@lib/util/get-product-price"
 import { isProductInStock } from "@lib/util/catalog-filters"
 
@@ -85,7 +87,7 @@ const getSeriesLabel = (product: HttpTypes.StoreProduct) => {
 const cardActionClass =
   "inline-flex min-h-9 items-center justify-center whitespace-nowrap bg-[#a51634] px-3 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-white transition-colors hover:bg-[#870f29] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1b3f73]"
 
-export default function CatalogProductCard({
+export default async function CatalogProductCard({
   product,
   collectionCountryCode,
 }: {
@@ -114,11 +116,9 @@ export default function CatalogProductCard({
   const productHref = `/products/${product.handle}`
   const variant = product.variants?.[0]
   const hasMultipleVariants = (product.variants?.length ?? 0) > 1
-  const canOrder =
-    variant?.calculated_price &&
-    (!variant.manage_inventory ||
-      variant.allow_backorder ||
-      (variant.inventory_quantity ?? 0) > 0)
+  const cart = collectionCountryCode ? await getCartQuantities() : new Map()
+  const { limit, atLimit } = purchaseQuantities(variant, cart)
+  const canOrder = variant?.calculated_price && limit > 0
 
   let action = (
     <span className={`${cardActionClass} group-hover:bg-[#870f29]`}>
@@ -136,6 +136,15 @@ export default function CatalogProductCard({
         className={`${cardActionClass} relative z-20`}
       >
         Request a quote
+      </LocalizedClientLink>
+    )
+  } else if (collectionCountryCode && !hasMultipleVariants && atLimit) {
+    action = (
+      <LocalizedClientLink
+        href="/cart"
+        className={`${cardActionClass} relative z-20`}
+      >
+        View cart
       </LocalizedClientLink>
     )
   } else if (collectionCountryCode) {

@@ -5,6 +5,8 @@ import { Button } from "@medusajs/ui"
 
 export type PurchaseControlsProps = {
   availability: "In Stock" | "Backorder" | "Out of Stock" | null
+  inCart: number
+  atLimit: boolean
   quotePart?: string
   quantity: number | ""
   maxQuantity: number
@@ -18,8 +20,13 @@ export type PurchaseControlsProps = {
 const stepButtonClass =
   "h-11 w-9 shrink-0 rounded-base border border-[#c8d3e0] bg-white text-lg leading-none text-[#1b3f73] hover:bg-[#edf1f6] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1b3f73] disabled:text-[#a2adbb] disabled:hover:bg-white"
 
+const actionLinkClass =
+  "block rounded-md bg-[#a51634] px-4 py-3 text-center font-semibold text-white hover:bg-[#870f29]"
+
 export default function PurchaseControls({
   availability,
+  inCart,
+  atLimit,
   quotePart,
   quantity,
   maxQuantity,
@@ -30,6 +37,20 @@ export default function PurchaseControls({
   error,
   buttonTestId,
 }: PurchaseControlsProps & { buttonTestId: string }) {
+  if (atLimit) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm" role="status">
+          {inCart === 1
+            ? "The last available unit is in your cart."
+            : `${inCart} in your cart. You’ve reached the limit for this item.`}
+        </p>
+        <LocalizedClientLink className={actionLinkClass} href="/cart">
+          View cart
+        </LocalizedClientLink>
+      </div>
+    )
+  }
   if (quotePart) {
     return (
       <div className="space-y-3">
@@ -39,7 +60,7 @@ export default function PurchaseControls({
             : "Request a quote for pricing and delivery."}
         </p>
         <LocalizedClientLink
-          className="block rounded-md bg-[#a51634] px-4 py-3 text-center font-semibold text-white hover:bg-[#870f29]"
+          className={actionLinkClass}
           href={"/contact?topic=quote&part=" + encodeURIComponent(quotePart)}
         >
           Request a quote
@@ -54,6 +75,7 @@ export default function PurchaseControls({
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
         <p className="font-semibold text-[#1a1c1e]" role="status">
           {availability ?? "Select a variant"}
+          {inCart > 0 && ` · ${inCart} in your cart`}
         </p>
         <a
           href={productContactUrl}

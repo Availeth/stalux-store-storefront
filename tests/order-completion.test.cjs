@@ -14,6 +14,8 @@ function checkout({
   const waits = []
   const mocks = {
     "@lib/config": { sdk: { store: { cart: { complete } } } },
+    "@lib/commerce/db": {},
+    react: require("react"),
     "@lib/util/medusa-error": {},
     "@lib/util/shipping": {},
     "@medusajs/types": {},
