@@ -9,7 +9,7 @@ const guides: Record<string, Guide> = {
     sections: [
       [
         "Information we use",
-        "We use your name, contact details, shipping and billing addresses, cart contents and order history to run your account, calculate shipping and tax, process purchases and provide support. You can check out without an account.",
+        "We use your name, contact details, shipping and billing addresses, cart contents and order history to run your account, calculate shipping, process purchases and provide support. You can check out without an account.",
       ],
       [
         "Processing your order",
@@ -35,7 +35,7 @@ const guides: Record<string, Guide> = {
       ],
       [
         "Pricing and checkout",
-        "Prices are in US dollars. Review the quantities, delivery address, shipping charges, discounts and tax before approving payment through PayPal. Supplier availability and rates are checked during checkout.",
+        "Prices are in US dollars. Review the quantities, delivery address, shipping charges, discounts and order total before approving payment through PayPal. Supplier availability and rates are checked during checkout.",
       ],
       [
         "Order confirmation",
@@ -53,7 +53,7 @@ const guides: Record<string, Guide> = {
     sections: [
       [
         "Delivery area",
-        "Online checkout supports US destinations where a carrier rate and applicable tax settings are available. If checkout cannot quote your address, contact us with the parts and delivery ZIP code.",
+        "Online checkout supports US destinations where a carrier rate is available. If checkout cannot quote your address, contact us with the parts and delivery ZIP code.",
       ],
       [
         "Shipping prices",

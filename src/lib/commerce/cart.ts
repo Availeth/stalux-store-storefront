@@ -38,7 +38,6 @@ export type Totals = {
   tax: number
   discount: number
   total: number
-  taxConfigured?: boolean
 }
 export type PaymentSnapshot = {
   customerId: string | null
@@ -130,27 +129,13 @@ export async function calculateTotals(
   cart: Cart,
   items: SourcedItem[],
   shipping: number,
-  requireTax: boolean,
   db: Connection = database()
 ): Promise<Totals> {
   const subtotal = items.reduce(
     (sum, item) => sum + (item.price_cents ?? 0) * item.quantity,
     0
   )
-  const [promotion, rule] = await Promise.all([
-    activePromotion(cart.promo_code, db),
-    cart.shipping_address?.province
-      ? one<{ rate_bps: number; tax_shipping: boolean }>(
-          "select rate_bps,tax_shipping from commerce.tax_rules where state=$1",
-          [cart.shipping_address.province],
-          db
-        )
-      : undefined,
-  ])
-  if (requireTax && !rule)
-    throw new CommerceError(
-      "Checkout is unavailable for this state while tax settings are being verified"
-    )
+  const promotion = await activePromotion(cart.promo_code, db)
   const discount = promotion
     ? Math.min(
         subtotal,
@@ -159,20 +144,12 @@ export async function calculateTotals(
           : Math.round((subtotal * promotion.amount) / 10000)
       )
     : 0
-  const tax = rule
-    ? Math.round(
-        ((subtotal - discount + (rule.tax_shipping ? shipping : 0)) *
-          rule.rate_bps) /
-          10000
-      )
-    : 0
   return {
     subtotal,
     shipping,
-    tax,
+    tax: 0,
     discount,
-    total: subtotal - discount + shipping + tax,
-    taxConfigured: Boolean(rule),
+    total: subtotal - discount + shipping,
   }
 }
 
@@ -218,7 +195,6 @@ export function displayTotals(totals: Totals) {
     tax_total: totals.tax / 100,
     discount_total: totals.discount / 100,
     discount_subtotal: totals.discount / 100,
-    tax_configured: totals.taxConfigured ?? true,
     total: totals.total / 100,
     original_total: totals.total / 100,
   }
@@ -241,29 +217,22 @@ export async function displayCart(id: string) {
   if (payment?.status === "paid" || payment?.status === "reversed")
     throw new CommerceError("Cart has already completed", 404)
   const quote = currentQuote(cart, items)
+  // A payment in progress uses its saved total, including any tax from before
+  // tax collection was removed. This also covers a retried order creation.
   const activePayment =
-    payment?.paypal_order_id &&
+    payment &&
     (payment.status === "capturing" ||
-      (payment.status === "ready" && !payment.expired))
+      (["creating", "ready"].includes(payment.status) && !payment.expired))
       ? payment
       : null
   const totals =
     activePayment?.snapshot.totals ??
-    (await calculateTotals(
-      cart,
-      items,
-      cart.selected ? quote?.cents ?? 0 : 0,
-      false
-    ))
+    (await calculateTotals(cart, items, cart.selected ? quote?.cents ?? 0 : 0))
   return {
     ...displayTotals(totals),
     id: cart.id,
     metadata: {
-      payment_blocker: activePayment
-        ? null
-        : cart.shipping_address && !totals.taxConfigured
-        ? "Payment is unavailable until we can confirm taxes for this destination."
-        : paymentBlocker(),
+      payment_blocker: activePayment ? null : paymentBlocker(),
       quote_expires: activePayment ? null : quote?.expires,
     },
     currency_code: "usd",
@@ -293,7 +262,7 @@ export async function displayCart(id: string) {
             },
           ]
         : [],
-    payment_collection: activePayment
+    payment_collection: activePayment?.paypal_order_id
       ? {
           id: cart.id,
           payment_sessions: [
@@ -335,7 +304,7 @@ export async function releasePayment(id: string, db: Connection) {
   if (!attempt) return
   if (["capturing", "paid", "reversed"].includes(attempt.status)) {
     throw new CommerceError(
-      "This payment is being processed. Return to Review to check its status",
+      "This payment is being processed. Return to Payment to check its status",
       409
     )
   }

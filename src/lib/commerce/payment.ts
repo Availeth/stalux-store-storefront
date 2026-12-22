@@ -90,7 +90,7 @@ export async function beginPayment(id: string) {
         "There is no longer enough stock for one or more products"
       )
     }
-    const totals = await calculateTotals(cart, items, quote.cents, true, db)
+    const totals = await calculateTotals(cart, items, quote.cents, db)
     if (!Number.isSafeInteger(totals.total) || totals.total <= 0)
       throw new CommerceError("Contact us for a quote for this order")
     const snapshot: PaymentSnapshot = {
@@ -259,7 +259,7 @@ async function finalize(attempt: Attempt, order: PayPalOrder) {
             `Subtotal $${formattedCents(totals.subtotal)}`,
             `Discount $${formattedCents(totals.discount)}`,
             `Shipping $${formattedCents(totals.shipping)}`,
-            `Tax $${formattedCents(totals.tax)}`,
+            ...(totals.tax ? [`Tax $${formattedCents(totals.tax)}`] : []),
             `Paid via PayPal · USD $${formattedCents(totals.total)}`,
             "We'll email you when each shipment is dispatched.",
             "For help, email request@staluxautomation.com with your order number.",

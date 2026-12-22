@@ -14,7 +14,6 @@ import { issueRefund, updatePurchaseOrder } from "@lib/commerce/orders"
 import { centsFromDecimal } from "@lib/commerce/shippo"
 import type { Entries, Template } from "@lib/commerce/specifications/model"
 import { checkPayPalWebhook } from "@lib/commerce/paypal"
-import { usStateCode } from "@lib/util/us-states"
 import { randomUUID } from "node:crypto"
 import { convertParcelWeight } from "./parcel-weight"
 
@@ -289,24 +288,6 @@ export async function writeAdmin(
         centsFromDecimal(value(form, "amount")) ?? 0,
         value(form, "reason"),
         actor
-      )
-    } else if (action === "tax") {
-      await staffAccess()
-      const state = usStateCode(value(form, "state"))
-      const rate = value(form, "rate")
-      const bps = Math.round(Number(rate) * 100)
-      if (
-        !state ||
-        !/^\d{1,3}(?:\.\d{1,2})?$/.test(rate) ||
-        !Number.isInteger(bps) ||
-        bps < 0 ||
-        bps > 10000
-      )
-        throw new CommerceError("Enter a US state and tax percentage")
-      await database().query(
-        `insert into commerce.tax_rules values($1,$2,$3) on conflict(state)
-        do update set rate_bps=excluded.rate_bps,tax_shipping=excluded.tax_shipping`,
-        [state, bps, exists(form, "tax_shipping")]
       )
     } else if (action === "promotion") {
       await staffAccess()

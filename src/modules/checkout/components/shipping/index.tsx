@@ -230,7 +230,7 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
       </div>
       {isOpen && cart.payment_collection ? (
         <Button onClick={() => router.push(pathname + "?step=review")}>
-          Return to review
+          Return to Payment
         </Button>
       ) : isOpen ? (
         <>
@@ -391,7 +391,7 @@ const Shipping = ({ cart }: { cart: HttpTypes.StoreCart }) => {
               disabled={!canContinue}
               data-testid="submit-delivery-option-button"
             >
-              Continue to review
+              Continue to Payment
             </Button>
           )}
         </>

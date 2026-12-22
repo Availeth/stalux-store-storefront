@@ -270,7 +270,7 @@ export default function CartDropdown({
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] text-[#758296]">
-                    Shipping and taxes calculated at checkout.
+                    Shipping calculated at checkout.
                   </p>
                   <LocalizedClientLink
                     href="/cart"

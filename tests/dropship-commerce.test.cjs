@@ -461,7 +461,12 @@ test("uses both supplier origins, keeps a lost capture recoverable, and supports
   await quoteCart(first)
   await chooseShipping(first, "shippo-us")
   const attempt = await beginPayment(first)
-  assert.equal(attempt.snapshot.totals.total, 44205)
+  assert.equal(attempt.snapshot.totals.tax, 0)
+  assert.equal(attempt.snapshot.totals.total, 42100)
+  assert.equal(
+    paypalOrders.get(attempt.paypal_order_id).purchase_units[0].amount.value,
+    "421.00"
+  )
   assert.equal((await beginPayment(first)).id, attempt.id)
   jar.set("stalux_cart", competing)
   await assert.rejects(beginPayment(competing), /enough stock/)
@@ -523,7 +528,16 @@ test("uses both supplier origins, keeps a lost capture recoverable, and supports
     )
   ).rows
   assert.equal(orders.length, 2)
-  assert.equal((await readOrder(order.id)).order.shipping_total, 26)
+  const receipt = (await readOrder(order.id)).order
+  assert.equal(receipt.shipping_total, 26)
+  assert.equal(receipt.tax_total, 0)
+  assert.equal(receipt.total, 421)
+  const email = (
+    await db.query("select payload from commerce.outbox where id=$1", [
+      `order-${order.id}`,
+    ])
+  ).rows[0].payload
+  assert.doesNotMatch(email.text, /\bTax \$/)
   jar.delete("stalux_receipt")
   await assert.rejects(readOrder(order.id), /Order is unavailable/)
   await completePayment(first)
@@ -1120,7 +1134,7 @@ test("live checkout requires shipping and worker settings and never allows sandb
   }
 })
 
-test("retry after correcting package dimensions adds the Shippo rate once while tax is pending", async (t) => {
+test("retry after correcting package dimensions adds the Shippo rate once without a destination tax rule", async (t) => {
   const { displayCart } = require("../src/lib/commerce/cart.ts")
   const id = await create([["i2", 1]])
   await changeCart(id, {
@@ -1160,40 +1174,84 @@ test("retry after correcting package dimensions adds the Shippo rate once while 
   await quoteCart(id)
   await chooseShipping(id, "shippo-us")
   const { cart } = await chooseShipping(id, "shippo-us")
-  assert.equal(cart.tax_configured, false)
+  assert.equal(cart.metadata.payment_blocker, null)
+  assert.equal(cart.tax_total, 0)
   assert.equal(cart.shipping_methods[0].name, "USPS")
   assert.equal(cart.shipping_subtotal, 7.8)
   assert.equal(cart.total, 107.8)
 })
 
-test("missing tax rules block payment, explicit zero rates work and expired rates cannot be used", async () => {
+test("a destination without a tax rule can pay, but an expired shipping rate still blocks checkout", async () => {
   const { displayCart } = require("../src/lib/commerce/cart.ts")
   const id = await create([["i2", 1]])
   const address = {
     ...buyer,
-    province: "or",
-    city: "Portland",
-    postal_code: "97205",
+    province: "ca",
+    city: "Los Angeles",
+    postal_code: "90001",
   }
   await changeCart(id, { shipping_address: address })
   await quoteCart(id)
   await chooseShipping(id, "shippo-us")
-  const blocked = await displayCart(id)
-  assert.equal(blocked.tax_configured, false)
-  assert.match(blocked.metadata.payment_blocker, /destination/)
-  await assert.rejects(beginPayment(id), /tax settings/)
-  await db.exec("insert into commerce.tax_rules values ('OR',0,false)")
-  const enabled = await displayCart(id)
-  assert.equal(enabled.tax_configured, true)
-  assert.equal(enabled.tax_total, 0)
-  assert.equal(enabled.metadata.payment_blocker, null)
-  assert.equal(enabled.total, enabled.item_subtotal + enabled.shipping_total)
+  const ready = await displayCart(id)
+  assert.equal(ready.tax_total, 0)
+  assert.equal(ready.metadata.payment_blocker, null)
+  assert.equal(ready.total, ready.item_subtotal + ready.shipping_total)
   await db.query(
     "update commerce.carts set quote=jsonb_set(quote,'{expires}','1') where id=$1",
     [id]
   )
   await assert.rejects(beginPayment(id), /current shipping rate/)
   assert.equal((await displayCart(id)).shipping_methods.length, 0)
+  await quoteCart(id)
+  await chooseShipping(id, "shippo-us")
+  const attempt = await beginPayment(id)
+  assert.equal(attempt.snapshot.totals.tax, 0)
+  assert.equal(attempt.snapshot.totals.total, ready.total * 100)
+  const { order } = await completePayment(id)
+  assert.equal((await readOrder(order.id)).order.total, ready.total)
+})
+
+test("a payment started before tax collection was removed retains its original total", async () => {
+  const { displayCart } = require("../src/lib/commerce/cart.ts")
+  const id = await create([["i3", 1]])
+  await quoteCart(id)
+  await chooseShipping(id, "shippo-us")
+  const originalFetch = global.fetch
+  try {
+    global.fetch = async (url, init) =>
+      new URL(url).pathname === "/v2/checkout/orders"
+        ? new Response(null, { status: 502 })
+        : originalFetch(url, init)
+    await assert.rejects(beginPayment(id), /PayPal/)
+  } finally {
+    global.fetch = originalFetch
+  }
+
+  const {
+    rows: [pending],
+  } = await db.query(
+    "select id,snapshot from commerce.payments where cart_id=$1",
+    [id]
+  )
+  const totals = pending.snapshot.totals
+  totals.tax = 500
+  totals.total += totals.tax
+  await db.query("update commerce.payments set snapshot=$2 where id=$1", [
+    pending.id,
+    pending.snapshot,
+  ])
+  const creating = await displayCart(id)
+  assert.equal(creating.total, totals.total / 100)
+  assert.equal(creating.tax_total, 5)
+  assert.equal(creating.payment_collection, null)
+  const attempt = await beginPayment(id)
+  assert.equal(attempt.id, pending.id)
+  assert.equal((await displayCart(id)).total, creating.total)
+  const { order } = await completePayment(id)
+  const receipt = (await readOrder(order.id)).order
+  assert.equal(receipt.total, creating.total)
+  assert.equal(receipt.tax_total, 5)
 })
 
 test("PayPal checks the exact webhook destination and subscriptions before live checkout", async () => {

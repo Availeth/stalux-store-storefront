@@ -395,14 +395,6 @@ function commerceRules(exported, report) {
     )
   )
     throw new Error("Invalid approvedTaxRules")
-  if (
-    !taxes.length &&
-    (exported.taxRegions ?? []).some(
-      (region) => region.country_code?.toLowerCase() === "us"
-    )
-  ) {
-    report.issues.push({ code: "us_sales_tax_requires_approved_mapping" })
-  }
   return { promotions, taxes }
 }
 

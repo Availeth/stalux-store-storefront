@@ -40,7 +40,7 @@ const Review = ({ cart }: { cart: HttpTypes.StoreCart }) => {
             }
           )}
         >
-          Review
+          Payment
         </Heading>
       </div>
       {isOpen && !readyForReview && (

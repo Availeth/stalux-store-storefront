@@ -828,16 +828,13 @@ async function Orders({ id, offset }: { id?: string; offset: number }) {
 
 async function Settings() {
   const checks = checkoutChecks()
-  const [stock, taxes, promotions] = await Promise.all([
+  const [stock, promotions] = await Promise.all([
     one<{ sellable: number; suppliers: number; delayed: number }>(`
       select count(distinct p.id)::int sellable,
         (select count(*)::int from commerce.suppliers) suppliers,
         (select count(*)::int from commerce.outbox where sent_at is null) delayed
       from commerce.items i join commerce.products p on p.id=i.product_id
       where p.published and i.active and (${availableQuantity})>0`),
-    rows<{ state: string; rate_bps: number; tax_shipping: boolean }>(
-      "select * from commerce.tax_rules order by state"
-    ),
     rows<{ code: string; kind: string; amount: number; active: boolean }>(
       "select code,kind,amount,active from commerce.promotions order by code"
     ),
@@ -849,8 +846,7 @@ async function Settings() {
         <h2>Checkout readiness</h2>
         <p>
           New payment attempts are {checks.enabled ? "enabled" : "paused"}. Live
-          orders require an available part, carrier rate, tax rule and payment
-          services.
+          orders require an available part, carrier rate and payment services.
         </p>
         <ul className={styles.stack}>
           <li>
@@ -862,7 +858,6 @@ async function Settings() {
             </Link>{" "}
             · {stock?.sellable}
           </li>
-          <li>Destination tax rules · {taxes.length}</li>
           <li>
             PayPal settings ·{" "}
             {checks.paypal
@@ -893,39 +888,6 @@ async function Settings() {
           <button>Check PayPal connection and webhook</button>
         </Form>
       </section>
-      <div className={styles.panel}>
-        <h2>US checkout tax rules</h2>
-        <p>
-          Only states with a saved rule can proceed to payment. Enter an
-          approved statewide rate, including zero only when applicable. City and
-          county rates are not calculated separately.
-        </p>
-        {taxes.length > 0 && (
-          <p>
-            {taxes
-              .map(
-                (tax) =>
-                  `${tax.state} ${tax.rate_bps / 100}%${
-                    tax.tax_shipping
-                      ? " including shipping"
-                      : " excluding shipping"
-                  }`
-              )
-              .join(" · ")}
-          </p>
-        )}
-        <Form action="tax">
-          <div className={styles.grid}>
-            <Input label="Two-letter state" name="state" required />
-            <Input label="Tax percentage" name="rate" type="number" required />
-            <label>
-              <input name="tax_shipping" type="checkbox" />
-              Apply tax to shipping
-            </label>
-          </div>
-          <button>Save tax rule</button>
-        </Form>
-      </div>
       <div className={styles.panel}>
         <h2>Promotion codes</h2>
         {promotions.length > 0 && (

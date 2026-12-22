@@ -335,7 +335,7 @@ test("checkout and legacy payment URLs resume at the first unfinished step", asy
   }
 })
 
-test("review offers PayPal as soon as shipping is saved and hides it when the rate expires", () => {
+test("the Payment section offers PayPal after shipping is saved and hides it when the rate expires", () => {
   const React = require("react")
   const { renderToStaticMarkup } = require("react-dom/server")
   const Review = load("src/modules/checkout/components/review/index.tsx", {
@@ -360,7 +360,9 @@ test("review offers PayPal as soon as shipping is saved and hides it when the ra
   }
   const render = (cart) =>
     renderToStaticMarkup(React.createElement(Review, { cart }))
-  assert.match(render(readyCart), /<button>Pay with PayPal<\/button>/)
+  const ready = render(readyCart)
+  assert.match(ready, /<h2\b[^>]*>Payment<\/h2>/)
+  assert.match(ready, /<button>Pay with PayPal<\/button>/)
   const expired = render({ ...readyCart, shipping_methods: [] })
   assert.match(expired, /Get a current shipping rate/)
   assert.doesNotMatch(expired, /Pay with PayPal/)
@@ -401,6 +403,7 @@ test("cart and order summaries render backend shipping and totals, including gen
   )
   assert.match(markup, /data-testid="cart-shipping" data-value="8"/)
   assert.match(markup, /data-testid="cart-total" data-value="48"/)
+  assert.doesNotMatch(markup, /Taxes|cart-taxes/)
   const unselected = renderToStaticMarkup(
     React.createElement(CartTotals, {
       totals: { ...totals, shipping_methods: [] },
@@ -412,5 +415,16 @@ test("cart and order summaries render backend shipping and totals, including gen
   )
   assert.match(order, /\$8\.00/)
   assert.match(order, /\$48\.00/)
-  assert.match(order, /\$0\.00/)
+  assert.doesNotMatch(order, /Taxes/)
+  const historicalTotals = { ...totals, tax_total: 3, total: 51 }
+  const historicalCart = renderToStaticMarkup(
+    React.createElement(CartTotals, { totals: historicalTotals })
+  )
+  const historicalOrder = renderToStaticMarkup(
+    React.createElement(OrderSummary, { order: historicalTotals })
+  )
+  assert.match(historicalCart, /data-testid="cart-taxes" data-value="3"/)
+  assert.match(historicalOrder, /Taxes/)
+  assert.match(historicalOrder, /\$3\.00/)
+  assert.match(historicalOrder, /\$51\.00/)
 })
