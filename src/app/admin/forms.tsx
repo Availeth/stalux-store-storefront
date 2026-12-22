@@ -233,7 +233,7 @@ function SpecificationInput({
   )
 }
 
-function ProductPhoto({ url, alt }: { url: string; alt: string }) {
+export function ProductPhoto({ url, alt }: { url: string; alt: string }) {
   const [unavailable, setUnavailable] = useState(false)
 
   return (

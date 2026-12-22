@@ -1,5 +1,6 @@
 import { HttpTypes } from "@medusajs/types"
 import { Text } from "@medusajs/ui"
+import { fulfillmentLabel } from "@lib/commerce/fulfillment"
 
 type OrderDetailsProps = {
   order: HttpTypes.StoreOrder
@@ -38,25 +39,23 @@ const OrderDetails = ({ order, showStatus }: OrderDetailsProps) => {
         Save your order number and this page for future reference.
       </Text>
 
-      <div className="flex items-center text-compact-small gap-x-4 mt-4">
+      <div className="flex flex-wrap items-center text-compact-small gap-x-4 mt-4">
+        <Text>
+          Fulfillment status:{" "}
+          <span className="text-ui-fg-subtle " data-testid="order-status">
+            {fulfillmentLabel(order.fulfillment_status)}
+          </span>
+        </Text>
         {showStatus && (
-          <>
-            <Text>
-              Order status:{" "}
-              <span className="text-ui-fg-subtle " data-testid="order-status">
-                {formatStatus(order.fulfillment_status)}
-              </span>
-            </Text>
-            <Text>
-              Payment status:{" "}
-              <span
-                className="text-ui-fg-subtle "
-                data-testid="order-payment-status"
-              >
-                {formatStatus(order.payment_status)}
-              </span>
-            </Text>
-          </>
+          <Text>
+            Payment status:{" "}
+            <span
+              className="text-ui-fg-subtle "
+              data-testid="order-payment-status"
+            >
+              {formatStatus(order.payment_status)}
+            </span>
+          </Text>
         )}
       </div>
     </div>

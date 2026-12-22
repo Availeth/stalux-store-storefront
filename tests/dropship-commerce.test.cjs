@@ -91,8 +91,13 @@ const {
 const {
   readOrder,
   issueRefund,
+  updateOrderFulfillment,
   updatePurchaseOrder,
 } = require("../src/lib/commerce/orders.ts")
+const {
+  readAdminOrder,
+  listAdminOrders,
+} = require("../src/lib/commerce/admin-orders.ts")
 const {
   catalogEditor,
   saveCategory,
@@ -150,10 +155,10 @@ before(async () => {
   await db.exec(
     "create schema auth; create table auth.users(id uuid primary key);"
   )
-  const file = fs
-    .readdirSync("supabase/migrations")
-    .find((name) => name.endsWith("_stalux_commerce.sql"))
-  await db.exec(fs.readFileSync("supabase/migrations/" + file, "utf8"))
+  for (const file of fs.readdirSync("supabase/migrations").sort()) {
+    if (file.endsWith(".sql"))
+      await db.exec(fs.readFileSync("supabase/migrations/" + file, "utf8"))
+  }
   await db.exec(
     "insert into auth.users values ('11111111-1111-4111-8111-111111111111')"
   )
@@ -334,6 +339,15 @@ test("password sign-in grants only the permissions of the current staff role", a
   await db.query("insert into commerce.staff values ($1,'catalog')", [user.id])
   assert.equal((await staffAccess("catalog")).user_id, user.id)
   const { writeAdmin } = require("../src/app/admin/actions.ts")
+  const fulfillmentForm = new FormData()
+  fulfillmentForm.set("adminAction", "fulfillment")
+  fulfillmentForm.set("recordId", "order")
+  fulfillmentForm.set("fulfillment", "shipped")
+  fulfillmentForm.set("previous", "automatic")
+  assert.match(
+    (await writeAdmin({}, fulfillmentForm)).error,
+    /Staff access required/
+  )
   const productForm = new FormData()
   productForm.set("adminAction", "product")
   productForm.set("recordId", "p1")
@@ -642,6 +656,30 @@ test("uses both supplier origins, keeps a lost capture recoverable, and supports
 
   const actor = "11111111-1111-4111-8111-111111111111"
   const [one, two] = orders
+  const initial = await readAdminOrder(order.id)
+  assert.equal(initial.fulfillment.status, "not_fulfilled")
+  assert.equal(initial.receipt.subtotal, 40000)
+  assert.equal(initial.receipt.discount, 500)
+  assert.equal(initial.receipt.shippingCost, 2600)
+  assert.equal(initial.receipt.items[1].total, 20000)
+  assert.equal(initial.receipt.shipping.address_2, "Suite 8")
+  assert.equal(initial.receipt.billing.postal_code, "78701")
+  assert.equal(initial.suppliers.length, 2)
+  assert.equal((await listAdminOrders(0, "buy test"))[0].id, order.id)
+  assert.equal((await listAdminOrders(0, "unknown")).length, 0)
+  await updateOrderFulfillment(order.id, "processing", "automatic", actor)
+  await assert.rejects(
+    updateOrderFulfillment(order.id, "delivered", "automatic", actor),
+    /Fulfillment changed/
+  )
+  await assert.rejects(
+    updateOrderFulfillment(order.id, "paid", "processing", actor),
+    /valid fulfillment/
+  )
+  assert.equal(
+    (await readOrder(order.id)).order.fulfillment_status,
+    "processing"
+  )
   await updatePurchaseOrder(one.id, "submit", {}, { reference: "PO-1" }, actor)
   await updatePurchaseOrder(
     one.id,
@@ -659,6 +697,20 @@ test("uses both supplier origins, keeps a lost capture recoverable, and supports
     actor
   )
   await updatePurchaseOrder(two.id, "decline", { i2: 1 }, {}, actor)
+  const manual = await readAdminOrder(order.id)
+  assert.equal(manual.fulfillment.status, "processing")
+  assert.equal(manual.fulfillment.automatic, "partially_shipped")
+  assert.equal(manual.shipments.length, 2)
+  assert.equal(manual.history[0].action, "order.fulfillment.processing")
+  const [listed] = await listAdminOrders(0, "#" + manual.order.display_id)
+  assert.equal(listed.manual, true)
+  assert.equal(listed.fulfillment, "processing")
+  assert.equal(listed.payment, "paid")
+  await updateOrderFulfillment(order.id, "automatic", "processing", actor)
+  assert.equal(
+    (await readOrder(order.id)).order.fulfillment_status,
+    "partially_shipped"
+  )
   await assert.rejects(
     updatePurchaseOrder(
       two.id,
@@ -1629,5 +1681,122 @@ test("saving an older product retains the first active price and keeps the older
   assert.deepEqual(
     rows.map((row) => row.id),
     ["extra", "older"]
+  )
+})
+
+test("manual fulfillment preserves the paid checkout, tracking and notification queue", async () => {
+  const actor = "11111111-1111-4111-8111-111111111111"
+  const id = "checkout-test"
+  const item = {
+    id: "motor",
+    line_id: "motor-line",
+    product_title: "Motor",
+    part_number: "MPL-B320P-MK24AA",
+    title: "Servo",
+    price_cents: 100,
+    quantity: 1,
+  }
+  const snapshot = {
+    items: [item],
+    totals: { subtotal: 100, shipping: 781, discount: 0, tax: 0, total: 881 },
+    quote: { lines: [{ itemId: item.id, service: "Ground" }] },
+    shipping: buyer,
+    billing: { ...buyer, company: "Billing Co." },
+  }
+  await db.query(
+    `insert into commerce.orders(id,guest_cart_id,email,snapshot,total_cents,capture_id,paypal_order_id)
+    values($1,'checkout-guest','checkout@example.com',$2,881,'example-capture','example-paypal')`,
+    [id, snapshot]
+  )
+  await db.query(
+    `insert into commerce.purchase_orders(id,order_id,supplier_id,supplier_snapshot,items,status)
+    values('checkout-po',$1,'s1','{}',$2,'submitted')`,
+    [id, JSON.stringify([item])]
+  )
+  jar.set("stalux_receipt", "checkout-guest")
+  const initial = await readAdminOrder(id)
+  assert.equal(initial.receipt.items[0].unit, 100)
+  assert.equal(initial.receipt.items[0].part, item.part_number)
+  assert.equal(initial.receipt.shippingCost, 781)
+  assert.deepEqual(initial.receipt.methods, ["Ground"])
+  assert.equal(initial.receipt.billing.company, "Billing Co.")
+  const queueSize = async () =>
+    (await db.query("select count(*) as n from commerce.outbox")).rows[0].n
+  const before = await queueSize()
+  await updateOrderFulfillment(id, "fulfilled", "automatic", actor)
+  const updated = await readAdminOrder(id)
+  assert.equal(updated.order.status, "paid")
+  assert.equal(updated.order.capture_id, "example-capture")
+  assert.equal(Number(updated.order.total_cents), 881)
+  assert.deepEqual(updated.order.snapshot, snapshot)
+  assert.equal(updated.shipments.length, 0)
+  assert.equal(updated.suppliers[0].status, "submitted")
+  assert.equal(await queueSize(), before)
+  await updatePurchaseOrder(
+    "checkout-po",
+    "ship",
+    { motor: 1 },
+    { carrier: "UPS", tracking: "EXAMPLE" },
+    actor
+  )
+  assert.equal((await readOrder(id)).order.fulfillment_status, "fulfilled")
+  await updateOrderFulfillment(id, "automatic", "fulfilled", actor)
+  const { order } = await readOrder(id)
+  assert.equal(order.fulfillment_status, "shipped")
+  assert.equal(order.payment_status, "captured")
+  assert.equal(order.metadata.stalux_shipments[0].tracking_number, "EXAMPLE")
+  assert.equal(
+    (await listAdminOrders(0, "checkout@example.com"))[0].fulfillment,
+    "shipped"
+  )
+  assert.equal((await readAdminOrder(id)).history.length, 2)
+  jar.delete("stalux_receipt")
+})
+
+test("legacy fulfillment can be restored and unpaid orders cannot be advanced manually", async () => {
+  const actor = "11111111-1111-4111-8111-111111111111"
+  const id = "legacy-fulfillment"
+  const legacy = {
+    fulfillment_status: "partially_fulfilled",
+    items: [
+      {
+        id: "legacy-line",
+        title: "Sensor",
+        quantity: 2,
+        unit_price: 2.15,
+        subtotal: 4.3,
+      },
+    ],
+    item_subtotal: 4.3,
+    shipping_address: buyer,
+    metadata: {
+      stalux_shipments: [{ carrier: "UPS", tracking_number: "OLD" }],
+    },
+  }
+  await db.query(
+    "insert into commerce.orders(id,email,snapshot,total_cents,status) values($1,'old@example.com',$2,430,'unpaid')",
+    [id, { legacy }]
+  )
+  const original = await readAdminOrder(id)
+  assert.equal(original.receipt.subtotal, 430)
+  assert.equal(original.receipt.items[0].unit, 215)
+  assert.equal(original.receipt.tracking[0].tracking_number, "OLD")
+  await assert.rejects(
+    updateOrderFulfillment(id, "shipped", "automatic", actor),
+    /payment/
+  )
+  await updateOrderFulfillment(id, "on_hold", "automatic", actor)
+  assert.equal(
+    (await listAdminOrders(0, "old@example.com"))[0].fulfillment,
+    "on_hold"
+  )
+  await updateOrderFulfillment(id, "automatic", "on_hold", actor)
+  assert.equal(
+    (await readAdminOrder(id)).fulfillment.status,
+    "partially_fulfilled"
+  )
+  assert.equal(
+    (await listAdminOrders(0, "old@example.com"))[0].fulfillment,
+    "partially_fulfilled"
   )
 })

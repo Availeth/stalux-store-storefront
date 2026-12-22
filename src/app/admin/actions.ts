@@ -10,7 +10,11 @@ import {
   saveTemplate,
 } from "@lib/commerce/catalog-admin"
 import { CommerceError, database } from "@lib/commerce/db"
-import { issueRefund, updatePurchaseOrder } from "@lib/commerce/orders"
+import {
+  issueRefund,
+  updateOrderFulfillment,
+  updatePurchaseOrder,
+} from "@lib/commerce/orders"
 import { centsFromDecimal } from "@lib/commerce/shippo"
 import type { Entries, Template } from "@lib/commerce/specifications/model"
 import { checkPayPalWebhook } from "@lib/commerce/paypal"
@@ -254,6 +258,16 @@ export async function writeAdmin(
         address(form),
         actor
       )
+    } else if (action === "fulfillment") {
+      const { user_id: actor } = await staffAccess("operations")
+      await updateOrderFulfillment(
+        id,
+        value(form, "fulfillment"),
+        value(form, "previous"),
+        actor
+      )
+      revalidatePath("/admin")
+      return { message: "Fulfillment status saved." }
     } else if (action === "purchase-order") {
       const { user_id: actor } = await staffAccess("operations")
       const operation = value(form, "operation")

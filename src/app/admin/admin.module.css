@@ -381,6 +381,11 @@ fieldset.stack > .panel {
   text-underline-offset: 0.2em;
 }
 
+.fulfillmentHelp {
+  color: var(--muted);
+  font-size: 0.81rem;
+}
+
 .originOverride summary {
   cursor: pointer;
   color: var(--navy);
@@ -606,6 +611,11 @@ fieldset.stack > .panel {
   font-size: 0.73rem;
   font-weight: 650;
   white-space: nowrap;
+}
+
+.complete {
+  color: #136344;
+  background: #e1f5ec;
 }
 
 .positive {

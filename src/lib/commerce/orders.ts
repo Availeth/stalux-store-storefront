@@ -15,6 +15,12 @@ import {
 } from "./db"
 import { PayPalRefund, refundPayPalCapture } from "./paypal"
 import { centsFromDecimal } from "./shippo"
+import {
+  canSetFulfillment,
+  fulfillmentLabels,
+  shipmentStatus,
+  type FulfillmentStatus,
+} from "./fulfillment"
 
 export type Order = {
   id: string
@@ -26,10 +32,13 @@ export type Order = {
   paypal_order_id: string | null
   total_cents: string
   status: string
+  fulfillment_override: FulfillmentStatus | null
   snapshot: PaymentSnapshot | { legacy: Record<string, unknown> }
 }
 type Shipment = {
   id: string
+  purchase_order_id: string
+  created_at: Date
   carrier: string
   tracking_number: string
   items: Record<string, number>
@@ -43,7 +52,7 @@ type PurchaseOrder = {
   declined: Record<string, number>
   supplier_snapshot: Record<string, unknown>
 }
-type Refund = {
+export type Refund = {
   id: string
   order_id: string
   amount_cents: string
@@ -53,20 +62,17 @@ type Refund = {
   created_at: Date
 }
 
-async function viewOrder(order: Order) {
-  const shipments = await rows<Shipment>(
-    `select s.id,s.carrier,s.tracking_number,s.items from commerce.shipments s
-    join commerce.purchase_orders p on p.id=s.purchase_order_id where p.order_id=$1 order by s.created_at`,
-    [order.id]
+export function orderShipments(id: string) {
+  return rows<Shipment>(
+    `select s.* from commerce.shipments s
+     join commerce.purchase_orders p on p.id=s.purchase_order_id
+     where p.order_id=$1 order by s.created_at,s.id`,
+    [id]
   )
-  if ("legacy" in order.snapshot)
-    return {
-      ...order.snapshot.legacy,
-      id: order.id,
-      display_id: Number(order.display_id),
-    }
-  const { items, totals, shipping, billing } = order.snapshot
-  const delivered = shipments.reduce(
+}
+
+export function orderFulfillment(order: Order, shipments: Shipment[]) {
+  const shipped = shipments.reduce(
     (sum, shipment) =>
       sum +
       Object.values(shipment.items).reduce(
@@ -75,6 +81,66 @@ async function viewOrder(order: Order) {
       ),
     0
   )
+  const automatic =
+    "legacy" in order.snapshot
+      ? String(order.snapshot.legacy.fulfillment_status || "not_fulfilled")
+      : shipmentStatus(
+          order.snapshot.items.reduce((sum, item) => sum + item.quantity, 0),
+          shipped
+        )
+  return { automatic, status: order.fulfillment_override ?? automatic, shipped }
+}
+
+export async function updateOrderFulfillment(
+  id: string,
+  status: string,
+  previous: string,
+  actor: string
+) {
+  if (status !== "automatic" && !Object.hasOwn(fulfillmentLabels, status))
+    throw new CommerceError("Choose a valid fulfillment status")
+
+  return transaction(async (db) => {
+    const order = requireRecord(
+      await one<Pick<Order, "status" | "fulfillment_override">>(
+        "select status,fulfillment_override from commerce.orders where id=$1 for update",
+        [id],
+        db
+      ),
+      "Order"
+    )
+    if ((order.fulfillment_override ?? "automatic") !== previous)
+      throw new CommerceError(
+        "Fulfillment changed. Reload the order and try again.",
+        409
+      )
+    if (status === previous) return
+    if (!canSetFulfillment(order.status, status))
+      throw new CommerceError(
+        "Review the customer payment before advancing fulfillment"
+      )
+    await db.query(
+      "update commerce.orders set fulfillment_override=$2 where id=$1",
+      [id, status === "automatic" ? null : status]
+    )
+    await db.query(
+      "insert into commerce.audit(actor,action,entity_id) values($1,$2,$3)",
+      [actor, `order.fulfillment.${status}`, id]
+    )
+  })
+}
+
+async function viewOrder(order: Order) {
+  const shipments = await orderShipments(order.id)
+  const fulfillment_status = orderFulfillment(order, shipments).status
+  if ("legacy" in order.snapshot)
+    return {
+      ...order.snapshot.legacy,
+      id: order.id,
+      display_id: Number(order.display_id),
+      fulfillment_status,
+    }
+  const { items, totals, shipping, billing } = order.snapshot
   return {
     ...displayTotals(totals),
     id: order.id,
@@ -84,11 +150,7 @@ async function viewOrder(order: Order) {
     created_at: order.created_at,
     status: order.status === "cancelled" ? "canceled" : "completed",
     payment_status: order.status === "paid" ? "captured" : order.status,
-    fulfillment_status: delivered
-      ? delivered >= items.reduce((sum, item) => sum + item.quantity, 0)
-        ? "shipped"
-        : "partially_shipped"
-      : "not_fulfilled",
+    fulfillment_status,
     shipping_address: shipping,
     billing_address: billing,
     items: displayLines(items),

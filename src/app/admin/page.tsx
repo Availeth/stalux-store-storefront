@@ -1,12 +1,13 @@
 import { PlusMini } from "@medusajs/icons"
 import Link from "next/link"
-import { randomUUID } from "node:crypto"
+import { fulfillmentLabel } from "@lib/commerce/fulfillment"
+import { listAdminOrders } from "@lib/commerce/admin-orders"
 import { staffSession } from "@lib/commerce/auth"
 import { availableQuantity } from "@lib/commerce/catalog"
 import { checkoutChecks } from "@lib/commerce/readiness"
 import { catalogEditor, catalogSettings } from "@lib/commerce/catalog-admin"
-import { one, requireRecord, rows } from "@lib/commerce/db"
-import { readPurchaseOrder, type Order } from "@lib/commerce/orders"
+import { one, rows } from "@lib/commerce/db"
+import { readPurchaseOrder } from "@lib/commerce/orders"
 import type { Address } from "@lib/commerce/shippo"
 import { getCategoryPath } from "@lib/util/catalog-categories"
 import {
@@ -20,6 +21,7 @@ import {
   StatusBadge,
   type AdminSection,
 } from "./admin-ui"
+import { CustomerOrderDetail, OrderList, RefundPanel } from "./customer-orders"
 import { Dashboard } from "./dashboard"
 import { Form, Input, LoginForm, ProductEditor, TemplateEditor } from "./forms"
 import styles from "./admin.module.css"
@@ -534,6 +536,20 @@ async function PurchaseOrderDetail({ id }: { id: string }) {
         )} · Order #${orderRecord.display_id}`}
       />
       <div className={styles.panel}>
+        <div className={styles.row}>
+          <Link className={styles.button} href={link("orders", orderRecord.id)}>
+            View customer order #{orderRecord.display_id}
+          </Link>
+        </div>
+        {orderRecord.fulfillment_override && (
+          <p className={styles.message}>
+            Staff set the customer’s fulfillment status to{" "}
+            <strong>
+              {fulfillmentLabel(orderRecord.fulfillment_override)}
+            </strong>
+            . Recording a shipment will leave that status in place.
+          </p>
+        )}
         <h2>
           {pretty(order.status)}
           {order.external_reference ? ` · ${order.external_reference}` : ""}
@@ -617,7 +633,9 @@ async function PurchaseOrderDetail({ id }: { id: string }) {
                     <Input
                       key={item.id}
                       type="number"
-                      label={`Quantity of ${item.part_number || item.product_title} (up to ${item.remaining})`}
+                      label={`Quantity of ${
+                        item.part_number || item.product_title
+                      } (up to ${item.remaining})`}
                       name={`line-${item.id}`}
                     />
                   ))}
@@ -637,7 +655,9 @@ async function PurchaseOrderDetail({ id }: { id: string }) {
                     <Input
                       key={item.id}
                       type="number"
-                      label={`Quantity of ${item.part_number || item.product_title} (up to ${item.remaining})`}
+                      label={`Quantity of ${
+                        item.part_number || item.product_title
+                      } (up to ${item.remaining})`}
                       name={`line-${item.id}`}
                     />
                   ))}
@@ -654,172 +674,55 @@ async function PurchaseOrderDetail({ id }: { id: string }) {
   )
 }
 
-function RefundPanel({
-  orderRecord,
-  refunds,
+async function Orders({
+  id,
+  offset,
+  query,
 }: {
-  orderRecord: Order
-  refunds: Awaited<ReturnType<typeof readPurchaseOrder>>["refunds"]
+  id?: string
+  offset: number
+  query: string
 }) {
-  const refundBalance =
-    Number(orderRecord.total_cents) -
-    refunds
-      .filter((refund) => refund.status !== "failed")
-      .reduce((sum, refund) => sum + Number(refund.amount_cents), 0)
-  const canRefund = Boolean(
-    orderRecord.capture_id &&
-      ["paid", "partially_refunded"].includes(orderRecord.status)
-  )
-  return (
-    <div className={styles.panel}>
-      <h2>Customer refunds</h2>
-      {orderRecord.status === "unpaid" ? (
-        <p>Awaiting payment</p>
-      ) : (
-        <p>
-          Captured {money(orderRecord.total_cents)} · Available to refund{" "}
-          {money(refundBalance)}
-        </p>
-      )}
-      {refunds.map((refund) => (
-        <div key={refund.id} className={styles.row}>
-          <p>
-            {money(refund.amount_cents)} · {pretty(refund.status)} ·{" "}
-            {refund.reason}
-          </p>
-          {canRefund && refund.status === "requested" && (
-            <Form action="refund" id={orderRecord.id}>
-              <input type="hidden" name="refund_id" value={refund.id} />
-              <input
-                type="hidden"
-                name="amount"
-                value={(Number(refund.amount_cents) / 100).toFixed(2)}
-              />
-              <input type="hidden" name="reason" value={refund.reason} />
-              <button>Retry this refund</button>
-            </Form>
-          )}
-        </div>
-      ))}
-      {canRefund && refundBalance > 0 && (
-        <Form action="refund" id={orderRecord.id}>
-          <input type="hidden" name="refund_id" value={randomUUID()} />
-          <div className={styles.grid}>
-            <Input label="Refund amount (USD)" name="amount" required />
-            <Input label="Reason" name="reason" required />
-          </div>
-          <button>Issue PayPal refund</button>
-        </Form>
-      )}
-    </div>
-  )
-}
-
-async function Orders({ id, offset }: { id?: string; offset: number }) {
-  if (id) {
-    const [orderRecord, refunds, purchaseOrders] = await Promise.all([
-      one<Order>("select * from commerce.orders where id=$1", [id]),
-      rows<Awaited<ReturnType<typeof readPurchaseOrder>>["refunds"][number]>(
-        "select * from commerce.refunds where order_id=$1 order by created_at desc",
-        [id]
-      ),
-      rows<{ id: string; name: string; status: string }>(
-        `select id,supplier_snapshot->>'name' name,status
-        from commerce.purchase_orders where order_id=$1 order by name`,
-        [id]
-      ),
-    ])
-    const order = requireRecord(orderRecord, "Order")
-    return (
-      <>
-        <PageHeading title={`Order #${order.display_id}`} />
-        <div className={styles.panel}>
-          <h2>Payment and fulfillment</h2>
-          <p>
-            {order.email} · {pretty(order.status)} · {money(order.total_cents)}
-          </p>
-          {order.paypal_order_id && (
-            <p className={styles.detail}>
-              PayPal order {order.paypal_order_id}
-            </p>
-          )}
-          {order.capture_id && (
-            <p className={styles.detail}>Capture {order.capture_id}</p>
-          )}
-          {"legacy" in order.snapshot && (
-            <p>
-              Imported from Medusa. Verify the supplier&apos;s open shipments
-              against the legacy order before placing a replacement purchase
-              order.
-            </p>
-          )}
-          {purchaseOrders.length > 0 && (
-            <ul>
-              {purchaseOrders.map((po) => (
-                <li key={po.id}>
-                  <Link href={link("purchase-orders", po.id)}>
-                    {po.name} · {pretty(po.status)}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <RefundPanel orderRecord={order} refunds={refunds} />
-      </>
-    )
-  }
-  const orders = await rows<
-    Pick<
-      Order,
-      "id" | "display_id" | "email" | "status" | "total_cents" | "created_at"
-    >
-  >(
-    "select id,display_id,email,status,total_cents,created_at from commerce.orders order by created_at desc,id limit 101 offset $1",
-    [offset]
-  )
+  if (id) return <CustomerOrderDetail id={id} />
+  const orders = await listAdminOrders(offset, query)
   return (
     <>
       <PageHeading title="Customer orders" />
       <div className={styles.panel}>
+        <form
+          action="/admin"
+          method="get"
+          role="search"
+          aria-label="Customer orders"
+          className={styles.productSearch}
+        >
+          <input type="hidden" name="section" value="orders" />
+          <input
+            key={query}
+            type="search"
+            name="q"
+            aria-label="Search orders"
+            placeholder="Order #, name or email"
+            defaultValue={query}
+            maxLength={200}
+          />
+          <button type="submit">Search</button>
+          {query && <Link href={link("orders")}>Clear search</Link>}
+        </form>
         {orders.length ? (
-          <div className={styles.tableWrapper}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Order</th>
-                  <th>Customer</th>
-                  <th>Payment</th>
-                  <th className={styles.numeric}>Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orders.slice(0, 100).map((order) => (
-                  <tr key={order.id}>
-                    <td>
-                      <Link href={link("orders", order.id)}>
-                        #{order.display_id}
-                      </Link>
-                    </td>
-                    <td>{order.email}</td>
-                    <td>
-                      <StatusBadge status={order.status} />
-                    </td>
-                    <td className={styles.numeric}>
-                      {money(order.total_cents)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <OrderList orders={orders.slice(0, 100)} />
         ) : (
-          <p>Customer orders will appear here.</p>
+          <p>
+            {query
+              ? "No matching orders."
+              : "Customer orders will appear here."}
+          </p>
         )}
         <Pagination
           section="orders"
           offset={offset}
           hasNext={orders.length > 100}
+          query={query}
         />
       </div>
     </>
@@ -853,10 +756,8 @@ async function Settings() {
             <Link href={link("suppliers")}>Suppliers</Link> · {stock?.suppliers}
           </li>
           <li>
-            <Link href={link("products")}>
-              Published products in stock
-            </Link>{" "}
-            · {stock?.sellable}
+            <Link href={link("products")}>Published products in stock</Link> ·{" "}
+            {stock?.sellable}
           </li>
           <li>
             PayPal settings ·{" "}
@@ -872,12 +773,16 @@ async function Settings() {
           </li>
           <li>
             Order email ·{" "}
-            {checks.email ? "Configured" : "Queued only. Connect a verified Resend sender"} ·{" "}
-            {stock?.delayed} unsent
+            {checks.email
+              ? "Configured"
+              : "Queued only. Connect a verified Resend sender"}{" "}
+            · {stock?.delayed} unsent
           </li>
           <li>
             Scheduled worker ·{" "}
-            {checks.worker ? "Secret configured. Verify the worker runs every minute before selling" : "Missing CRON_SECRET"}
+            {checks.worker
+              ? "Secret configured. Verify the worker runs every minute before selling"
+              : "Missing CRON_SECRET"}
           </li>
         </ul>
         <p>

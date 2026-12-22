@@ -220,7 +220,14 @@ export function PageHeading({
 
 const statusTones: Record<string, string> = {
   acknowledged: styles.positive,
-  paid: styles.positive,
+  paid: styles.complete,
+  delivered: styles.complete,
+  fulfilled: styles.positive,
+  not_fulfilled: styles.warning,
+  on_hold: styles.warning,
+  partially_shipped: styles.info,
+  processing: styles.info,
+  canceled: styles.negative,
   published: styles.positive,
   shipped: styles.positive,
   visible: styles.positive,
@@ -233,8 +240,13 @@ const statusTones: Record<string, string> = {
   reversed: styles.negative,
 }
 
-export function StatusBadge({ status }: { status: string }) {
-  const label = pretty(status)
+export function StatusBadge({
+  status,
+  label = pretty(status),
+}: {
+  status: string
+  label?: string
+}) {
   return (
     <span className={`${styles.status} ${statusTones[status] ?? ""}`}>
       {label.charAt(0).toUpperCase() + label.slice(1)}

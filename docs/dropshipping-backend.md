@@ -5,7 +5,7 @@ Run the storefront on Node.js 26. Supabase Postgres serves commerce data, Supaba
 ## Set up an isolated environment
 
 - Use separate Supabase projects for staging and production. Put the storefront's server functions close to its database.
-- Apply [the commerce migration](../supabase/migrations/20261209113852_stalux_commerce.sql) through the Supabase CLI using the project owner's connection. The migration creates the private `commerce` schema and the public-read `catalog-media` bucket. Keep `commerce` out of the Data API's exposed schemas.
+- Apply the [commerce migrations](../supabase/migrations/) in timestamp order through the Supabase CLI using the project owner's connection. The initial migration creates the private `commerce` schema and the public-read `catalog-media` bucket. Keep `commerce` out of the Data API's exposed schemas.
 - In Supabase Auth, set Site URL to the storefront origin and allow the exact `https://<store-domain>/auth/callback` URL. Enable email confirmation, configure custom SMTP, and use token-hash links for account confirmation, staff invitations, and customer recovery. For example, the email-confirmation link is `{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=email`. Use `type=invite` for staff invites and `type=magiclink` for the recovery page's magic links. For the first administrator, create a verified Auth user and assign their user ID in `commerce.staff` with role `admin`. Staff can sign in at `/admin` with their email and password or request an email sign-in link.
 - Use PayPal sandbox credentials and a Shippo test token in staging. The initial daily schedule in `vercel.json` runs `/api/commerce/worker` during the 08:00 UTC hour. Use a commercial hosting plan and switch the schedule to `* * * * *` before selling so that expired reservations, capture recovery and email retries are handled promptly. Verify that the Vercel plan supports this frequency before deploying. For a separate scheduler, remove the Vercel schedule and send a GET every minute with `Authorization: Bearer <CRON_SECRET>`. Use separate secrets for each environment. Set up alerts for failed worker runs and failed webhook delivery.
 - Configure backups for Postgres and catalog media. Database backups alone do not contain storage objects.
@@ -55,6 +55,16 @@ Remove the old `MEDUSA_*`, `NEXT_PUBLIC_MEDUSA_*`, and `STALUX_COMMERCE` setting
 4. In Vercel Production set `PAYPAL_ENVIRONMENT=live`. Use the same live client ID for `PAYPAL_CLIENT_ID` and `NEXT_PUBLIC_PAYPAL_CLIENT_ID` and use that app's live `PAYPAL_CLIENT_SECRET`. Create a webhook on that live app at `https://www.staluxautomation.com/api/paypal/webhook` and set its ID as `PAYPAL_WEBHOOK_ID`. Subscribe to capture completed, pending, declined or denied, refunded, and reversed events. Use a live Shippo token and configure the commerce worker. Without a verified Resend sender and API key, confirmations and shipment messages stay queued. Monitor unsent messages in Settings and handle updates manually until delivery is connected.
 5. Deploy with checkout paused. Check **Admin → Settings → Checkout readiness** for stock and service configuration. Use **Check PayPal connection and webhook** to confirm PayPal recognizes the app and webhook. The production check expects the exact www URL above even if the account redirect origin is a Vercel alias. Check worker logs for successful scheduled calls, and verify that the sender can deliver mail. Test the entire checkout on staging with sandbox credentials and an isolated database.
 6. Once the catalog, destinations, and live credentials are ready, set `STALUX_CHECKOUT_ENABLED=true` in Vercel Production and deploy. Verify a real order with a separate buyer account and confirm the capture, storefront order, and confirmation email before sharing the store with customers.
+
+## Manage customer fulfillment
+
+Apply the [fulfillment migration](../supabase/migrations/20261222050200_order_fulfillment_override.sql) before deploying this version. Existing orders default to **Automatic**.
+
+Administrators and operations staff can open **Customer orders**, search by number, name, or email, then select an order. **Automatic** uses recorded shipment quantities to show Unfulfilled, Partially shipped, or Shipped. Imported orders use their original fulfillment status.
+
+To set a customer-visible status, select it and choose **Update fulfillment**. The selection stays in place until staff switch back to **Automatic**. Each change records the staff ID and time. Manual updates leave PayPal, purchase orders, inventory, and tracking unchanged. For example, selecting Canceled only changes the displayed fulfillment status. Handle supplier cancellation and refunds separately.
+
+To add tracking and queue the shipment email, open the linked supplier order and record a shipment. Customers can see their status and tracking on the confirmation page and in their account.
 
 ## Migrate existing customer records
 

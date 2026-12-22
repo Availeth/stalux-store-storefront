@@ -2,7 +2,7 @@ import "server-only"
 
 import type { StaffRole } from "./auth"
 import { one, rows } from "./db"
-import type { Order } from "./orders"
+import { listAdminOrders } from "./admin-orders"
 
 const activityDays = 14
 const queueStatuses = ["prepared", "submitted", "acknowledged"] as const
@@ -30,17 +30,7 @@ async function orderOverview() {
        group by status`,
       [queueStatuses]
     ),
-    rows<
-      Pick<
-        Order,
-        "id" | "display_id" | "email" | "status" | "total_cents" | "created_at"
-      >
-    >(
-      `select id, display_id, email, status, total_cents, created_at
-       from commerce.orders
-       order by created_at desc, id
-       limit 5`
-    ),
+    listAdminOrders(0, "", 5),
   ])
 
   const dailyCounts = new Map(

@@ -12,11 +12,11 @@ import { adminOverview } from "@lib/commerce/admin-overview"
 import Link from "next/link"
 import {
   adminLink,
-  money,
   PageHeading,
   StatusBadge,
   type AdminSection,
 } from "./admin-ui"
+import { OrderList } from "./customer-orders"
 import admin from "./admin.module.css"
 import styles from "./dashboard.module.css"
 
@@ -201,40 +201,7 @@ function RecentOrders({ recentOrders }: Pick<Orders, "recentOrders">) {
         </Link>
       </div>
       {recentOrders.length ? (
-        <div className={admin.tableWrapper}>
-          <table className={admin.table} aria-labelledby="recent-orders">
-            <thead>
-              <tr>
-                <th scope="col">Order</th>
-                <th scope="col">Customer</th>
-                <th scope="col">Date (UTC)</th>
-                <th scope="col">Payment</th>
-                <th scope="col" className={admin.numeric}>
-                  Total
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {recentOrders.map((order) => (
-                <tr key={order.id}>
-                  <td>
-                    <Link href={adminLink("orders", order.id)}>
-                      #{order.display_id}
-                    </Link>
-                  </td>
-                  <td>{order.email}</td>
-                  <td className={admin.nowrap}>
-                    {formatDate(order.created_at)}
-                  </td>
-                  <td>
-                    <StatusBadge status={order.status} />
-                  </td>
-                  <td className={admin.numeric}>{money(order.total_cents)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <OrderList orders={recentOrders} />
       ) : (
         <p className={styles.empty}>
           Customer orders will appear here as they are placed.
